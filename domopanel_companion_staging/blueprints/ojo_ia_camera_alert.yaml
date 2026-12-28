@@ -1,0 +1,73 @@
+blueprint:
+  name: "DomoPanel Visión IA — Alerta Inteligente de Cámara"
+  description: >-
+    Al detectar movimiento o pulsación de timbre, captura una sola foto instantánea,
+    la analiza con DomoPanel Visión IA (sin almacenar vídeo) y solo te avisa según el nivel
+    de gravedad configurado (crítico, alerta o informativo).
+  domain: automation
+  input:
+    trigger_entity:
+      name: Sensor de movimiento o timbre
+      selector:
+        entity:
+          domain: binary_sensor
+    camera_entity:
+      name: Cámara a analizar
+      selector:
+        entity:
+          domain: camera
+    camera_name:
+      name: Nombre de la zona (ej. Piscina, Garaje, Entrada)
+      default: "Entrada"
+      selector:
+        text:
+    rule_prompt:
+      name: Regla en lenguaje natural para esta cámara
+      description: >-
+        Ejemplo: "Si ves un niño o bebé cerca de la piscina -> crítico. Si ves fuego/humo -> crítico.
+        Si ves un perro desconocido -> alerta. Si es mi gato o viento -> ignorar."
+      default: "Si ves una persona desconocida o un paquete en la puerta avisa. Ignora viento, sombras o mascotas conocidas."
+      selector:
+        text:
+          multiline: true
+    notify_service:
+      name: Servicio de notificación móvil (ej. notify.mobile_app_mi_telefono)
+      default: "notify.persistent_notification"
+      selector:
+        text:
+    min_severity:
+      name: Gravedad mínima para avisar (info, warning o critical)
+      default: "warning"
+      selector:
+        select:
+          options:
+            - info
+            - warning
+            - critical
+    companion_local_url:
+      name: URL interna de DomoPanel Companion
+      default: "http://local-domopanel-companion:8099"
+      selector:
+        text:
+
+mode: single
+max_exceeded: silent
+
+trigger:
+  - platform: state
+    entity_id: !input trigger_entity
+    to: "on"
+
+action:
+  - service: camera.snapshot
+    target:
+      entity_id: !input camera_entity
+    data:
+      filename: "/config/www/domopanel_ojo_ia_last.jpg"
+  - service: rest_command.domopanel_ojo_ia_analyze
+    data:
+      camera_name: !input camera_name
+      rule_prompt: !input rule_prompt
+      image_path: "/config/www/domopanel_ojo_ia_last.jpg"
+      min_severity: !input min_severity
+      notify_service: !input notify_service
