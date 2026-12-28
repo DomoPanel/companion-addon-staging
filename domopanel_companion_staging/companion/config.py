@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -18,13 +19,33 @@ VISION_REFS_DIR = DATA_DIR / "vision_refs"
 DEFAULT_OPTIONS: dict[str, Any] = {
     "control_url": os.environ.get("DOMOPANEL_CONTROL_URL", "https://domohelper.com"),
     "heartbeat_interval_sec": 60,
-    "enable_watchdog": True,
-    "enable_backup_granular": True,
-    "enable_audit_copilot": True,
-    "enable_vision_bridge": True,
-    "enable_tunnel_proxy": False,
-    "backup_password": "",
 }
+
+
+def get_local_restic_password() -> str:
+    """Devuelve la clave local autogestionada para cifrar las copias Restic en /data/local_restic_repo.
+    - Si existía una contraseña previa en options.json o un repositorio previo con clave por defecto, la conserva
+      para no romper copias locales anteriores.
+    - En instalaciones nuevas genera una clave aleatoria de 256 bits y la persiste en companion_state.json."""
+    opts = load_options()
+    legacy_opt_pw = str(opts.get("backup_password") or "").strip()
+    if legacy_opt_pw:
+        return legacy_opt_pw
+
+    state = load_state()
+    saved_pw = str(state.get("local_restic_password") or "").strip()
+    if saved_pw:
+        return saved_pw
+
+    # Si ya existe un repo local previo sin clave guardada en state, mantener la clave heredada para no romperlo
+    repo_dir = DATA_DIR / "local_restic_repo"
+    if repo_dir.exists() and any(repo_dir.iterdir()):
+        chosen = "domopanel-local-default-key"
+    else:
+        chosen = secrets.token_urlsafe(32)
+    state["local_restic_password"] = chosen
+    save_state(state)
+    return chosen
 
 
 def ensure_dirs() -> None:

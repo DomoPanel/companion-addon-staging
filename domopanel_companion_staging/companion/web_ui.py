@@ -43,6 +43,7 @@ from .config import (
     CONFIG_DIR,
     VISION_REFS_DIR,
     ensure_dirs,
+    get_local_restic_password,
     load_options,
     load_state,
     save_state,
@@ -450,8 +451,7 @@ async def api_audit_run():
 @app.get("/api/backups")
 async def api_backups_list():
     await _require_paired_live("backup_granular")
-    opts = load_options()
-    snaps = await asyncio.to_thread(list_backup_snapshots, password=str(opts.get("backup_password") or ""))
+    snaps = await asyncio.to_thread(list_backup_snapshots, password=get_local_restic_password())
     undos = list_undo_points()
     return {"snapshots": snaps, "scopes": GRANULAR_SCOPES, "undo_points": undos}
 
@@ -469,7 +469,7 @@ async def api_backups_run(request: Request = None):
         except Exception:
             pass
 
-    res = await asyncio.to_thread(run_backup_snapshot, password=str(opts.get("backup_password") or ""))
+    res = await asyncio.to_thread(run_backup_snapshot, password=get_local_restic_password())
     cloud_uploaded = False
     cloud_detail = ""
     token = (state.get("companion_token") or "").strip()
@@ -566,7 +566,7 @@ async def api_backups_restore(request: Request):
         res = await restore_granular_snapshot(
             snapshot_id=snap_id,
             scope=scope,
-            password=str(opts.get("backup_password") or ""),
+            password=get_local_restic_password(),
             db_rescue_gz_path=db_gz_path,
         )
     finally:

@@ -13,7 +13,7 @@ import httpx
 
 from .audit import build_health_audit_report
 from .backup_granular import build_local_cloud_tar_gz, run_backup_snapshot, sync_verified_db_rescue_to_cloud
-from .config import CONFIG_DIR, load_options, load_state, save_state
+from .config import CONFIG_DIR, get_local_restic_password, load_options, load_state, save_state
 from .ha_client import check_trusted_proxies, detect_local_ha_protocol, fetch_supervisor_addons
 
 
@@ -134,7 +134,7 @@ async def send_single_heartbeat() -> dict[str, Any]:
             elif pending_cmd == "run_backup":
                 bak = await asyncio.to_thread(
                     run_backup_snapshot,
-                    password=str(opts.get("backup_password") or ""),
+                    password=get_local_restic_password(),
                 )
                 ok_tar, tar_bytes, tar_msg = await asyncio.to_thread(build_local_cloud_tar_gz)
                 if ok_tar and tar_bytes:
@@ -183,7 +183,7 @@ async def watchdog_background_loop() -> None:
         opts = load_options()
         state = load_state()
         interval = int(opts.get("heartbeat_interval_sec") or 60)
-        if state.get("paired") and opts.get("enable_watchdog", True):
+        if state.get("paired"):
             try:
                 await send_single_heartbeat()
             except Exception:

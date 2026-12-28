@@ -1,5 +1,5 @@
 name: DomoPanel Companion [STAGING]
-version: "0.5.0"
+version: "0.5.1"
 slug: domopanel_companion_staging
 description: >-
   Vigilante 24/7, Backups cifrados con restauración granular, Auditoría de Salud,
@@ -26,18 +26,6 @@ map:
 options:
   control_url: "https://domohelper.com"
   heartbeat_interval_sec: 60
-  enable_watchdog: true
-  enable_backup_granular: true
-  enable_audit_copilot: true
-  enable_vision_bridge: true
-  enable_tunnel_proxy: false
-  backup_password: ""
 schema:
   control_url: url
   heartbeat_interval_sec: int(30,300)
-  enable_watchdog: bool
-  enable_backup_granular: bool
-  enable_audit_copilot: bool
-  enable_vision_bridge: bool
-  enable_tunnel_proxy: bool
-  backup_password: password?

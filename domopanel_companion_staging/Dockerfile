@@ -17,6 +17,7 @@ WORKDIR /opt/domopanel-companion
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY config.yaml ./config.yaml
 COPY companion ./companion
 COPY blueprints ./blueprints
 COPY run.sh /run.sh
