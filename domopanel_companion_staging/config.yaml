@@ -33,7 +33,7 @@ options:
   enable_tunnel_proxy: false
   backup_password: ""
 schema:
-  control_url: "https://domohelper.com"
+  control_url: url
   heartbeat_interval_sec: int(30,300)
   enable_watchdog: bool
   enable_backup_granular: bool

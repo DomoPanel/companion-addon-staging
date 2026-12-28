@@ -1,5 +1,5 @@
 > **Entorno de pruebas (STAGING):** Este repositorio apunta por defecto a https://domohelper.com y utiliza el slug domopanel_companion_staging para poder convivir en paralelo con el complemento de producción.
-> Para uso normal, instala el repositorio oficial: **https://github.com/domopanel/companion-addon**
+> Para uso normal, instala el repositorio oficial: **https://github.com/DomoPanel/companion-addon**
 # DomoPanel Companion — Complemento oficial para Home Assistant
 
 Núcleo modular y complemento oficial de **DomoPanel** para hogares con Home Assistant local (Raspberry Pi, Mini PC, HA Green/Yellow o Linux):
