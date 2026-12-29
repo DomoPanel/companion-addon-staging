@@ -226,6 +226,62 @@ def install_vision_shell_command_safely(
     )
 
 
+def install_vision_automation_safely(
+    camera_id: int,
+    camera_name: str,
+    automation_yaml: str,
+    config_dir: Path = CONFIG_DIR,
+) -> tuple[bool, str, str, bool]:
+    """Crea o actualiza la automatización 'Visión IA <cámara>' en automations.yaml con copia previa .bak."""
+    auto_path = config_dir / "automations.yaml"
+    try:
+        parsed = yaml.safe_load(automation_yaml)
+    except Exception as exc:
+        return False, f"YAML de automatización inválido: {str(exc)[:120]}", "", False
+    if not isinstance(parsed, dict):
+        return False, "Estructura de automatización no válida.", "", False
+
+    clean_name = (camera_name or f"Cámara {camera_id}").strip()[:60]
+    auto_id = f"domopanel_vision_ia_cam_{int(camera_id)}"
+    alias_name = f"Visión IA {clean_name}"
+    entry = {"id": auto_id, "alias": alias_name}
+    for k, v in parsed.items():
+        if k not in ("id", "alias"):
+            entry[k] = v
+
+    existing: list[Any] = []
+    bak_name = ""
+    if auto_path.exists():
+        raw = auto_path.read_text(encoding="utf-8", errors="replace")
+        bak_name = f"automations.yaml.bak_vision_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+        shutil.copy2(auto_path, config_dir / bak_name)
+        if raw.strip():
+            try:
+                loaded = yaml.safe_load(raw)
+                if isinstance(loaded, list):
+                    existing = loaded
+            except Exception as exc:
+                return False, f"No se pudo leer automations.yaml actual ({str(exc)[:100]}).", bak_name, False
+
+    updated = False
+    for idx, item in enumerate(existing):
+        if isinstance(item, dict) and str(item.get("id") or "") == auto_id:
+            existing[idx] = entry
+            updated = True
+            break
+    if not updated:
+        existing.append(entry)
+
+    dumped = yaml.safe_dump(existing, allow_unicode=True, sort_keys=False, width=1000)
+    auto_path.write_text(dumped, encoding="utf-8")
+    verbo = "actualizado" if updated else "creado"
+    msg = (
+        f"Se ha {verbo} la automatización «{alias_name}» para el control de la cámara {clean_name}. "
+        "Puedes desactivarla cuando no quieras que Visión IA funcione o añadirle los tags y agruparla en la categoría que desees."
+    )
+    return True, msg, bak_name, updated
+
+
 async def fetch_supervisor_addons() -> list[dict[str, Any]]:
     """Lista complementos instalados y su estado en HAOS (vacío fuera de HAOS)."""
     sup_tok = os.environ.get("SUPERVISOR_TOKEN", "").strip()

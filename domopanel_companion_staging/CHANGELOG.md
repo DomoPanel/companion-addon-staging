@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.9
+
+- **Creación automática de automatizaciones de Visión IA en 1 clic:** ya no hace falta copiar y pegar YAML; pulsa un botón en cada cámara para crear o actualizar la automatización «Visión IA <cámara>» directamente en tu Home Assistant y recargarla al instante.
+
 ## v0.5.8
 
 - **Tamaño real sin comprimir en todas las copias:** las copias locales y en la nube muestran ahora de forma uniforme el tamaño real de tus datos (sin hashes técnicos internos).

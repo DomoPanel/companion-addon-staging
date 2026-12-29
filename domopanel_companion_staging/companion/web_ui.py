@@ -54,6 +54,7 @@ from .ha_client import (
     apply_trusted_proxies_safely,
     call_ha_service,
     fetch_ha_vision_suggestions,
+    install_vision_automation_safely,
     install_vision_shell_command_safely,
     check_trusted_proxies,
     detect_local_ha_protocol,
@@ -1004,6 +1005,23 @@ async def local_action_vision_install_shell():
         return JSONResponse({"ok": False, "detail": "Hogar no vinculado correctamente."}, status_code=400)
     ok, msg, bak = await asyncio.to_thread(install_vision_shell_command_safely, control_url, token)
     return JSONResponse({"ok": ok, "message": msg, "backup_file": bak}, status_code=200 if ok else 400)
+
+
+@app.post("/local-action/vision-install-automation")
+async def local_action_vision_install_automation(request: Request):
+    await _require_paired_live("vision_ojo_ia")
+    body = await request.json()
+    cam_id = int(body.get("camera_id") or 0)
+    cam_name = str(body.get("camera_name") or "").strip()
+    auto_yaml = str(body.get("automation_yaml") or "").strip()
+    if cam_id <= 0 or not auto_yaml:
+        return JSONResponse({"ok": False, "detail": "Datos de cámara incompletos."}, status_code=400)
+    ok, msg, bak, updated = await asyncio.to_thread(
+        install_vision_automation_safely, cam_id, cam_name, auto_yaml
+    )
+    if ok:
+        await call_ha_service("automation", "reload")
+    return JSONResponse({"ok": ok, "message": msg, "backup_file": bak, "updated": updated}, status_code=200 if ok else 400)
 
 
 @app.post("/local-action/backup")
