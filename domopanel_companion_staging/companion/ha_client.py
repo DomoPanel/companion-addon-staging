@@ -173,12 +173,11 @@ def install_vision_shell_command_safely(
     base = control_url.rstrip("/")
     entry_block = (
         "  domopanel_vision_ia: >-\n"
-        "    (ls -1t /config/www/vision_ia_*.jpg 2>/dev/null | tail -n +31 | xargs -r rm -f) >/dev/null 2>&1;\n"
-        f'    curl -fsS -X POST "{base}/api/companion/vision/analyze"\n'
+        "    /bin/sh -c '(ls -1t /config/www/vision_ia_*.jpg 2>/dev/null | tail -n +31 | xargs -r rm -f) >/dev/null 2>&1;\n"
+        f'    exec curl -fsS -X POST "{base}/api/companion/vision/analyze"\n'
         f'    -H "Authorization: Bearer {token}"\n'
-        "    -F \"camera_id={{ camera_id | default('') }}\"\n"
-        '    -F "camera_name={{ camera_name }}"\n'
-        '    -F "photo=@{{ image_path }}"\n'
+        "    -F \"camera_id=$1\" -F \"camera_name=$2\" -F \"photo=@$3\"'\n"
+        "    domopanel \"{{ camera_id | default('') }}\" \"{{ camera_name }}\" \"{{ image_path }}\"\n"
     )
 
     bak_name = f"configuration.yaml.bak_vision_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"

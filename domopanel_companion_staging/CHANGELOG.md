@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.11
+
+- **Corrección de `shell_command.domopanel_vision_ia`:** ahora invoca explícitamente `/bin/sh -c` con argumentos posicionales seguros para que Home Assistant ejecute correctamente la rotación de fotos y el envío a Visión IA sin error `[Errno 2] No such file or directory: '(ls'`.
+
 ## v0.5.10
 
 - **Visión IA renombrado a `shell_command.domopanel_vision_ia`:** el instalador automático en `configuration.yaml` usa ahora `domopanel_vision_ia` (y sustituye limpiamente el antiguo `domopanel_ojo_ia` si ya existía), junto con la nueva Matriz 3×3 y enrutamiento inteligente al móvil HA.
