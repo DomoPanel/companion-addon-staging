@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.7
+
+- **Visión IA más sencilla en 1 clic:** autodetección en vivo de tus cámaras (`camera.*`), sensores de movimiento (`binary_sensor.*`) y servicios de aviso (`notify.*`), además de instalación automática del `shell_command` en `configuration.yaml` con copia de seguridad previa.
+
 ## v0.5.6
 
 - **Auditoría ITV (`recorder: exclude`) más completa:** ahora sugiere hasta los 10 dispositivos más ruidosos (desde el 1,5 % del total o más de 25.000 registros) indicando en cada línea el porcentaje y número de registros para que elijas fácilmente cuáles excluir.

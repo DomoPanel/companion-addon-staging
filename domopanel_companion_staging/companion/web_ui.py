@@ -53,6 +53,8 @@ from .config import (
 from .ha_client import (
     apply_trusted_proxies_safely,
     call_ha_service,
+    fetch_ha_vision_suggestions,
+    install_vision_shell_command_safely,
     check_trusted_proxies,
     detect_local_ha_protocol,
 )
@@ -978,6 +980,24 @@ async def local_api_backups():
 @app.get("/local-api/backup-status")
 async def local_api_backup_status():
     return await api_backups_status()
+
+
+@app.get("/local-api/ha-entities")
+async def local_api_ha_entities():
+    await _require_paired_live()
+    return await fetch_ha_vision_suggestions()
+
+
+@app.post("/local-action/vision-install-shell")
+async def local_action_vision_install_shell():
+    state = await _require_paired_live("vision_ojo_ia")
+    opts = load_options()
+    token = (state.get("companion_token") or "").strip()
+    control_url = (state.get("control_url") or opts["control_url"]).rstrip("/")
+    if not token or not control_url:
+        return JSONResponse({"ok": False, "detail": "Hogar no vinculado correctamente."}, status_code=400)
+    ok, msg, bak = await asyncio.to_thread(install_vision_shell_command_safely, control_url, token)
+    return JSONResponse({"ok": ok, "message": msg, "backup_file": bak}, status_code=200 if ok else 400)
 
 
 @app.post("/local-action/backup")

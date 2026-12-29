@@ -100,6 +100,132 @@ async def fetch_ha_states() -> list[dict[str, Any]]:
     return []
 
 
+async def fetch_ha_vision_suggestions() -> dict[str, Any]:
+    """Obtiene cámaras, sensores de movimiento/presencia y servicios notify.* reales del HA local."""
+    base_url, tok, _ = get_ha_credentials()
+    cameras: list[dict[str, str]] = []
+    triggers_pri: list[dict[str, str]] = []
+    triggers_other: list[dict[str, str]] = []
+    notify_services: list[str] = ["persistent_notification.create"]
+
+    states = await fetch_ha_states()
+    pri_classes = {"motion", "occupancy", "presence", "door", "opening", "person", "garage_door", "window", "vibration"}
+    for st in states:
+        eid = str(st.get("entity_id") or "").strip()
+        attrs = st.get("attributes") or {}
+        fname = str(attrs.get("friendly_name") or eid).strip()
+        if eid.startswith("camera."):
+            cameras.append({"id": eid, "name": fname})
+        elif eid.startswith("binary_sensor."):
+            dcls = str(attrs.get("device_class") or "").strip().lower()
+            el = eid.lower()
+            is_pri = (dcls in pri_classes) or any(k in el for k in ("motion", "mov", "presen", "occup", "person", "puerta", "door", "cam"))
+            item = {"id": eid, "name": fname}
+            if is_pri:
+                triggers_pri.append(item)
+            else:
+                triggers_other.append(item)
+
+    if tok:
+        try:
+            async with httpx.AsyncClient(timeout=8.0, verify=False) as client:
+                rs = await client.get(f"{base_url}/api/services", headers={"Authorization": f"Bearer {tok}"})
+                if rs.status_code == 200 and isinstance(rs.json(), list):
+                    for dom_obj in rs.json():
+                        if str(dom_obj.get("domain") or "") == "notify":
+                            svcs = dom_obj.get("services") or {}
+                            for sname in sorted(svcs.keys()):
+                                full = f"notify.{sname}"
+                                if full not in notify_services:
+                                    notify_services.append(full)
+        except Exception:
+            pass
+
+    cameras.sort(key=lambda x: x["id"])
+    triggers_pri.sort(key=lambda x: x["id"])
+    triggers_other.sort(key=lambda x: x["id"])
+    return {
+        "ok": True,
+        "cameras": cameras[:80],
+        "triggers": (triggers_pri + triggers_other)[:120],
+        "notify_services": notify_services[:60],
+    }
+
+
+def install_vision_shell_command_safely(
+    control_url: str,
+    token: str,
+    config_dir: Path = CONFIG_DIR,
+) -> tuple[bool, str, str]:
+    """Inserta o actualiza shell_command.domopanel_ojo_ia en configuration.yaml con copia previa .bak."""
+    cfg_path = config_dir / "configuration.yaml"
+    if not cfg_path.exists():
+        return False, "No se encontró /config/configuration.yaml.", ""
+    raw = cfg_path.read_text(encoding="utf-8", errors="replace")
+
+    if re.search(r"(?m)^shell_command\s*:\s*!include\b", raw):
+        return (
+            False,
+            "Tu configuration.yaml usa 'shell_command: !include ...'. Copia el bloque manualmente en ese archivo incluido.",
+            "",
+        )
+
+    base = control_url.rstrip("/")
+    entry_block = (
+        "  domopanel_ojo_ia: >-\n"
+        "    (ls -1t /config/www/ojo_ia_*.jpg 2>/dev/null | tail -n +31 | xargs -r rm -f) >/dev/null 2>&1;\n"
+        f'    curl -fsS -X POST "{base}/api/companion/vision/analyze"\n'
+        f'    -H "Authorization: Bearer {token}"\n'
+        "    -F \"camera_id={{ camera_id | default('') }}\"\n"
+        '    -F "camera_name={{ camera_name }}"\n'
+        '    -F "photo=@{{ image_path }}"\n'
+    )
+
+    bak_name = f"configuration.yaml.bak_vision_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+    bak_path = config_dir / bak_name
+    shutil.copy2(cfg_path, bak_path)
+
+    m_sc = re.search(r"(?m)^shell_command\s*:\s*$", raw)
+    if m_sc:
+        lines = raw.splitlines(keepends=True)
+        sc_idx = None
+        for i, ln in enumerate(lines):
+            if re.match(r"^shell_command\s*:\s*$", ln):
+                sc_idx = i
+                break
+        # Buscar final del bloque shell_command
+        end_idx = len(lines)
+        for j in range(sc_idx + 1, len(lines)):
+            if lines[j].strip() and not lines[j].startswith((" ", "\t", "#")):
+                end_idx = j
+                break
+        # Eliminar domopanel_ojo_ia previa si ya existía dentro de shell_command
+        sub = lines[sc_idx + 1 : end_idx]
+        new_sub: list[str] = []
+        skip_ojo = False
+        for ln in sub:
+            if re.match(r"^[ \t]{1,4}domopanel_ojo_ia\s*:", ln):
+                skip_ojo = True
+                continue
+            if skip_ojo:
+                if ln.strip() == "" or re.match(r"^[ \t]{3,}", ln):
+                    continue
+                skip_ojo = False
+            new_sub.append(ln)
+        new_lines = lines[: sc_idx + 1] + [entry_block] + new_sub + lines[end_idx:]
+        new_raw = "".join(new_lines)
+    else:
+        sep = "\n\n" if raw and not raw.endswith("\n\n") else ("\n" if raw and not raw.endswith("\n") else "")
+        new_raw = raw + sep + "# DomoPanel Visión IA (auto-rotación 30 fotos)\nshell_command:\n" + entry_block
+
+    cfg_path.write_text(new_raw, encoding="utf-8")
+    return (
+        True,
+        f"shell_command.domopanel_ojo_ia instalado en configuration.yaml (copia previa: {bak_name}). Reinicia Home Assistant 1 vez para activarlo.",
+        bak_name,
+    )
+
+
 async def fetch_supervisor_addons() -> list[dict[str, Any]]:
     """Lista complementos instalados y su estado en HAOS (vacío fuera de HAOS)."""
     sup_tok = os.environ.get("SUPERVISOR_TOKEN", "").strip()
