@@ -39,15 +39,35 @@ _CLOUD_EXCLUDE_PARTS = {
     ".cloud",
     "node_modules",
     "media",
+    ".git",
+    ".esphome",
+    "log",
+    "logs",
+}
+
+_CLOUD_EXCLUDE_EXTS = {
+    ".bin",
+    ".ota",
+    ".img",
+    ".iso",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".xz",
+    ".mp4",
+    ".mkv",
+    ".avi",
+    ".mov",
 }
 
 
 def build_local_cloud_tar_gz(
     config_dir: Path = CONFIG_DIR,
     addon_configs_dir: Path = ADDON_CONFIGS_DIR,
-    max_bytes: int = 19 * 1024 * 1024,
+    max_bytes: int = 48 * 1024 * 1024,
 ) -> tuple[bool, bytes, str]:
-    """Empaqueta configuración + .storage + complementos (sin home-assistant_v2.db) en un .tar.gz listo para subir a DomoPanel Cloud."""
+    """Empaqueta configuración + .storage + complementos (sin home-assistant_v2.db ni binarios pesados) en un .tar.gz listo para subir a DomoPanel Cloud."""
     buf = io.BytesIO()
     files_added = 0
     try:
@@ -62,7 +82,9 @@ def build_local_cloud_tar_gz(
                     name_low = p.name.lower()
                     if name_low.startswith("home-assistant_v2.db") or name_low.endswith(".log") or ".log." in name_low:
                         continue
-                    if p.stat().st_size > 10 * 1024 * 1024:
+                    if p.suffix.lower() in _CLOUD_EXCLUDE_EXTS:
+                        continue
+                    if p.stat().st_size > 8 * 1024 * 1024:
                         continue
                     tf.add(str(p), arcname=f"config/{rel.as_posix()}", recursive=False)
                     files_added += 1
@@ -73,13 +95,13 @@ def build_local_cloud_tar_gz(
                     rel = p.relative_to(addon_configs_dir)
                     if any(part in _CLOUD_EXCLUDE_PARTS for part in rel.parts):
                         continue
-                    if p.name.lower().endswith(".log") or p.stat().st_size > 5 * 1024 * 1024:
+                    if p.name.lower().endswith(".log") or p.suffix.lower() in _CLOUD_EXCLUDE_EXTS or p.stat().st_size > 4 * 1024 * 1024:
                         continue
                     tf.add(str(p), arcname=f"addon_configs/{rel.as_posix()}", recursive=False)
                     files_added += 1
         raw = buf.getvalue()
         if len(raw) > max_bytes:
-            return False, b"", f"El archivo comprimido ({len(raw)/(1024*1024):.1f} MB) supera el límite de 19 MB."
+            return False, b"", f"El archivo comprimido ({len(raw)/(1024*1024):.1f} MB) supera el límite de 48 MB."
         return True, raw, f"Paquete listo ({files_added} ficheros, {len(raw)/1024:.0f} KB)."
     except Exception as exc:
         return False, b"", str(exc)
