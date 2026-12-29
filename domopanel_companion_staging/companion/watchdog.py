@@ -12,7 +12,7 @@ from typing import Any, Optional
 import httpx
 
 from .audit import build_health_audit_report
-from .backup_granular import build_local_cloud_tar_gz, run_backup_snapshot, sync_verified_db_rescue_to_cloud
+from .backup_granular import build_local_cloud_tar_gz, run_backup_snapshot, sync_verified_db_rescue_to_cloud, upload_local_config_backup
 from .config import CONFIG_DIR, get_local_restic_password, load_options, load_state, save_state
 from .ha_client import check_trusted_proxies, detect_local_ha_protocol, fetch_supervisor_addons
 
@@ -139,13 +139,7 @@ async def send_single_heartbeat() -> dict[str, Any]:
                 ok_tar, tar_bytes, tar_msg = await asyncio.to_thread(build_local_cloud_tar_gz)
                 if ok_tar and tar_bytes:
                     try:
-                        await client.post(
-                            f"{control_url}/api/companion/local-backup/upload",
-                            headers={"Authorization": f"Bearer {token}"},
-                            data={"trigger": "scheduled"},
-                            files={"archive": ("companion_backup.tar.gz", tar_bytes, "application/gzip")},
-                            timeout=45.0,
-                        )
+                        await upload_local_config_backup(control_url, token, tar_bytes, trigger="scheduled")
                     except Exception:
                         pass
                 # Si el hogar tiene Plan Backup Completo + Escudo BD, pasar pre-ITV diaria y subir BD verificada

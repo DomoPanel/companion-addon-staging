@@ -31,6 +31,7 @@ from .audit import build_health_audit_report
 from .backup_granular import (
     GRANULAR_SCOPES,
     build_local_cloud_tar_gz,
+    decrypt_dpenc2_file,
     discard_undo_point,
     list_backup_snapshots,
     list_undo_points,
@@ -38,6 +39,7 @@ from .backup_granular import (
     run_backup_snapshot,
     sync_verified_db_rescue_to_cloud,
     undo_last_restore,
+    upload_local_config_backup,
 )
 from .config import (
     CONFIG_DIR,
@@ -504,35 +506,23 @@ async def _run_backup_job_bg(state: dict[str, Any], opts: dict[str, Any], refres
             tar_mb = round(len(tar_bytes) / (1024 * 1024), 2)
             _set_backup_job(
                 step=2,
-                step_label=f"Paso 2/{total_steps}: Subiendo copia granular a la nube DomoPanel UE ({tar_mb} MB)…",
+                step_label=f"Paso 2/{total_steps}: Cifrando y subiendo copia granular directo a S3 UE ({tar_mb} MB)…",
                 percent=68 if not refresh_db_rescue else 52,
             )
-            try:
-                async with httpx.AsyncClient(timeout=90.0) as client:
-                    r = await client.post(
-                        f"{control_url}/api/companion/local-backup/upload",
-                        headers={"Authorization": f"Bearer {token}"},
-                        data={"trigger": "manual"},
-                        files={"archive": ("companion_backup.tar.gz", tar_bytes, "application/gzip")},
-                    )
-                    if r.status_code == 401:
-                        _wipe_local_pairing(state)
-                        _set_backup_job(
-                            running=False,
-                            done=True,
-                            ok=False,
-                            percent=100,
-                            step_label="Sesión desvinculada",
-                            message="Este hogar fue desvinculado desde DomoPanel. Vuelve a vincularlo.",
-                        )
-                        return
-                    if r.status_code == 200:
-                        cloud_uploaded = True
-                        cloud_detail = f"Copia de configuración subida a la nube UE ({tar_mb} MB)."
-                    else:
-                        cloud_detail = f"⚠️ Error subiendo configuración a nube (HTTP {r.status_code})."
-            except Exception as exc:
-                cloud_detail = f"⚠️ Sin subida a nube: {str(exc)[:100]}"
+            up_res = await upload_local_config_backup(control_url, token, tar_bytes, trigger="manual")
+            if up_res.get("unauthorized"):
+                _wipe_local_pairing(state)
+                _set_backup_job(
+                    running=False,
+                    done=True,
+                    ok=False,
+                    percent=100,
+                    step_label="Sesión desvinculada",
+                    message="Este hogar fue desvinculado desde DomoPanel. Vuelve a vincularlo.",
+                )
+                return
+            cloud_uploaded = bool(up_res.get("ok"))
+            cloud_detail = str(up_res.get("message") or "")
         else:
             cloud_detail = f"⚠️ Subida de configuración a nube omitida: {tar_msg}"
 
@@ -657,21 +647,39 @@ async def api_backups_restore(request: Request):
         tmp_cfg_dir = Path(_tempfile.mkdtemp(prefix="dp_dl_cfg_"))
         cloud_tar_path = tmp_cfg_dir / f"cfg_{clean_sid}.tar.gz"
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                async with client.stream(
-                    "GET",
-                    f"{control_url}/api/companion/local-backup/{clean_sid}",
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                rp = await client.get(
+                    f"{control_url}/api/companion/local-backup/{clean_sid}?presign=1",
                     headers={"Authorization": f"Bearer {token}"},
-                ) as rc:
-                    if rc.status_code != 200:
-                        _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
-                        return JSONResponse(
-                            {"ok": False, "error": f"No se pudo descargar la copia de configuración de Nube UE (HTTP {rc.status_code})."},
-                            status_code=400,
-                        )
-                    with open(cloud_tar_path, "wb") as fout:
-                        async for chunk in rc.aiter_bytes(512 * 1024):
-                            fout.write(chunk)
+                )
+            ps = rp.json() if rp.status_code == 200 else {"mode": "direct"}
+            if ps.get("mode") == "s3" and ps.get("download_url"):
+                enc_p = tmp_cfg_dir / f"cfg_{clean_sid}.tar.gz.enc"
+                async with httpx.AsyncClient(timeout=180.0) as s3_cli:
+                    async with s3_cli.stream("GET", str(ps["download_url"])) as rs3:
+                        if rs3.status_code != 200:
+                            _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
+                            return JSONResponse({"ok": False, "error": f"Error descargando copia desde S3 UE (HTTP {rs3.status_code})."}, status_code=502)
+                        with open(enc_p, "wb") as fout:
+                            async for chunk in rs3.aiter_bytes(512 * 1024):
+                                fout.write(chunk)
+                await asyncio.to_thread(decrypt_dpenc2_file, enc_p, cloud_tar_path, str(ps["enc_key_hex"]), str(ps["mac_key_hex"]))
+            else:
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    async with client.stream(
+                        "GET",
+                        f"{control_url}/api/companion/local-backup/{clean_sid}",
+                        headers={"Authorization": f"Bearer {token}"},
+                    ) as rc:
+                        if rc.status_code != 200:
+                            _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
+                            return JSONResponse(
+                                {"ok": False, "error": f"No se pudo descargar la copia de configuración de Nube UE (HTTP {rc.status_code})."},
+                                status_code=400,
+                            )
+                        with open(cloud_tar_path, "wb") as fout:
+                            async for chunk in rc.aiter_bytes(512 * 1024):
+                                fout.write(chunk)
         except Exception as exc:
             _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
             return JSONResponse({"ok": False, "error": f"Error descargando copia de Nube UE: {str(exc)[:140]}"}, status_code=502)
@@ -682,27 +690,46 @@ async def api_backups_restore(request: Request):
 
         tmp_db_dir = Path(_tempfile.mkdtemp(prefix="dp_dl_db_"))
         db_gz_path = tmp_db_dir / "home-assistant_v2.db.gz"
-        dl_url = f"{control_url}/api/companion/local-db-rescue/download"
-        if db_copy_id:
-            dl_url += f"?copy_id={db_copy_id}"
+        q_sep = f"?copy_id={db_copy_id}&presign=1" if db_copy_id else "?presign=1"
+        dl_url = f"{control_url}/api/companion/local-db-rescue/download" + (f"?copy_id={db_copy_id}" if db_copy_id else "")
         try:
-            async with httpx.AsyncClient(timeout=180.0) as client:
-                async with client.stream(
-                    "GET",
-                    dl_url,
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                rp = await client.get(
+                    f"{control_url}/api/companion/local-db-rescue/download{q_sep}",
                     headers={"Authorization": f"Bearer {token}"},
-                ) as rd:
-                    if rd.status_code != 200:
-                        _shutil.rmtree(tmp_db_dir, ignore_errors=True)
-                        if tmp_cfg_dir:
-                            _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
-                        return JSONResponse(
-                            {"ok": False, "error": f"No hay copia verificada de BD disponible en la nube (HTTP {rd.status_code})."},
-                            status_code=400,
-                        )
-                    with open(db_gz_path, "wb") as fout:
-                        async for chunk in rd.aiter_bytes(1024 * 1024):
-                            fout.write(chunk)
+                )
+            ps = rp.json() if rp.status_code == 200 else {"mode": "direct"}
+            if ps.get("mode") == "s3" and ps.get("download_url"):
+                enc_p = tmp_db_dir / "home-assistant_v2.db.gz.enc"
+                async with httpx.AsyncClient(timeout=300.0) as s3_cli:
+                    async with s3_cli.stream("GET", str(ps["download_url"])) as rs3:
+                        if rs3.status_code != 200:
+                            _shutil.rmtree(tmp_db_dir, ignore_errors=True)
+                            if tmp_cfg_dir:
+                                _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
+                            return JSONResponse({"ok": False, "error": f"Error descargando BD desde S3 UE (HTTP {rs3.status_code})."}, status_code=502)
+                        with open(enc_p, "wb") as fout:
+                            async for chunk in rs3.aiter_bytes(1024 * 1024):
+                                fout.write(chunk)
+                await asyncio.to_thread(decrypt_dpenc2_file, enc_p, db_gz_path, str(ps["enc_key_hex"]), str(ps["mac_key_hex"]))
+            else:
+                async with httpx.AsyncClient(timeout=180.0) as client:
+                    async with client.stream(
+                        "GET",
+                        dl_url,
+                        headers={"Authorization": f"Bearer {token}"},
+                    ) as rd:
+                        if rd.status_code != 200:
+                            _shutil.rmtree(tmp_db_dir, ignore_errors=True)
+                            if tmp_cfg_dir:
+                                _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
+                            return JSONResponse(
+                                {"ok": False, "error": f"No hay copia verificada de BD disponible en la nube (HTTP {rd.status_code})."},
+                                status_code=400,
+                            )
+                        with open(db_gz_path, "wb") as fout:
+                            async for chunk in rd.aiter_bytes(1024 * 1024):
+                                fout.write(chunk)
         except Exception as exc:
             _shutil.rmtree(tmp_db_dir, ignore_errors=True)
             if tmp_cfg_dir:

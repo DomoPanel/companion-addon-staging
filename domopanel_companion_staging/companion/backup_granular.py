@@ -14,9 +14,11 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
+import hmac
 import io
 import json
 import os
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -318,6 +320,174 @@ def build_verified_db_rescue_gz(
                     pass
 
 
+DPENC2_MAGIC = b"DPENC2"
+
+
+def encrypt_dpenc2_file(src_path: Path, dst_path: Path, enc_key_hex: str, mac_key_hex: str) -> None:
+    """Cifra un archivo en streaming con Encrypt-then-MAC DPENC2 (AES-256-CTR + HMAC-SHA256) usando openssl."""
+    nonce = secrets.token_bytes(16)
+    tmp_ct = dst_path.with_suffix(dst_path.suffix + ".ct")
+    try:
+        res = subprocess.run(
+            ["openssl", "enc", "-aes-256-ctr", "-K", enc_key_hex, "-iv", nonce.hex(), "-in", str(src_path), "-out", str(tmp_ct)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Error cifrando DPENC2 con openssl: {(res.stderr or '')[:160]}")
+        mac_key = bytes.fromhex(mac_key_hex)
+        h = hmac.new(mac_key, digestmod=hashlib.sha256)
+        with open(dst_path, "wb") as fout, open(tmp_ct, "rb") as fct:
+            header = DPENC2_MAGIC + nonce
+            fout.write(header)
+            h.update(header)
+            while True:
+                chunk = fct.read(1024 * 1024)
+                if not chunk:
+                    break
+                fout.write(chunk)
+                h.update(chunk)
+            fout.write(h.digest())
+    finally:
+        tmp_ct.unlink(missing_ok=True)
+
+
+def decrypt_dpenc2_file(src_path: Path, dst_path: Path, enc_key_hex: str, mac_key_hex: str) -> None:
+    """Verifica HMAC-SHA256 y descifra un archivo DPENC2 en streaming usando openssl."""
+    total_size = src_path.stat().st_size
+    with open(src_path, "rb") as fin:
+        magic = fin.read(6)
+    if magic != DPENC2_MAGIC:
+        shutil.copy2(src_path, dst_path)
+        return
+    if total_size < 6 + 16 + 32:
+        raise RuntimeError("Archivo DPENC2 truncado.")
+    payload_end = total_size - 32
+    mac_key = bytes.fromhex(mac_key_hex)
+    h = hmac.new(mac_key, digestmod=hashlib.sha256)
+    with open(src_path, "rb") as fin:
+        rem = payload_end
+        while rem > 0:
+            chunk = fin.read(min(1024 * 1024, rem))
+            if not chunk:
+                break
+            h.update(chunk)
+            rem -= len(chunk)
+        stored_tag = fin.read(32)
+    if not hmac.compare_digest(h.digest(), stored_tag):
+        raise RuntimeError("Fallo de integridad HMAC-SHA256 al descifrar DPENC2.")
+
+    tmp_ct = src_path.with_suffix(src_path.suffix + ".ct")
+    try:
+        with open(src_path, "rb") as fin, open(tmp_ct, "wb") as fct:
+            fin.seek(6)
+            nonce = fin.read(16)
+            rem = payload_end - 22
+            while rem > 0:
+                chunk = fin.read(min(1024 * 1024, rem))
+                if not chunk:
+                    break
+                fct.write(chunk)
+                rem -= len(chunk)
+        res = subprocess.run(
+            ["openssl", "enc", "-d", "-aes-256-ctr", "-K", enc_key_hex, "-iv", nonce.hex(), "-in", str(tmp_ct), "-out", str(dst_path)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Error descifrando DPENC2 con openssl: {(res.stderr or '')[:160]}")
+    finally:
+        tmp_ct.unlink(missing_ok=True)
+
+
+async def upload_local_config_backup(
+    control_url: str,
+    token: str,
+    tar_bytes: bytes,
+    *,
+    trigger: str = "manual",
+) -> dict[str, Any]:
+    """Sube la copia de configuración directamente a S3 UE cifrada (DPENC2) mediante URL prefirmada,
+    con fallback automático al Control Plane si S3 no está configurado."""
+    base = control_url.rstrip("/")
+    hdrs = {"Authorization": f"Bearer {token}"}
+    tar_mb = round(len(tar_bytes) / (1024 * 1024), 2)
+
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            rq = await client.post(
+                f"{base}/api/companion/local-backup/request-upload",
+                headers=hdrs,
+                json={"size_bytes": len(tar_bytes)},
+            )
+        if rq.status_code == 401:
+            return {"ok": False, "unauthorized": True}
+        req_data = rq.json() if rq.status_code == 200 else {"mode": "direct"}
+    except Exception:
+        req_data = {"mode": "direct"}
+
+    if req_data.get("mode") == "s3" and req_data.get("upload_url"):
+        tmp_dir = Path(tempfile.mkdtemp(prefix="dp_s3_cfg_"))
+        try:
+            plain_p = tmp_dir / "cfg.tar.gz"
+            enc_p = tmp_dir / "cfg.tar.gz.enc"
+            plain_p.write_bytes(tar_bytes)
+            await asyncio.to_thread(
+                encrypt_dpenc2_file,
+                plain_p,
+                enc_p,
+                str(req_data["enc_key_hex"]),
+                str(req_data["mac_key_hex"]),
+            )
+            enc_bytes = enc_p.read_bytes()
+            async with httpx.AsyncClient(timeout=120.0) as s3_cli:
+                rp = await s3_cli.put(
+                    str(req_data["upload_url"]),
+                    content=enc_bytes,
+                    headers={"Content-Type": "application/octet-stream"},
+                )
+            if rp.status_code not in (200, 201, 204):
+                return {"ok": False, "message": f"⚠️ Error subiendo copia a S3 UE (HTTP {rp.status_code})."}
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                rc = await client.post(
+                    f"{base}/api/companion/local-backup/confirm-upload",
+                    headers=hdrs,
+                    json={
+                        "snap_id": req_data["snap_id"],
+                        "trigger": trigger,
+                        "plain_size_bytes": len(tar_bytes),
+                    },
+                )
+            if rc.status_code == 401:
+                return {"ok": False, "unauthorized": True}
+            if rc.status_code == 200:
+                return {"ok": True, "storage": "s3", "message": f"Copia de configuración subida directamente a S3 UE ({tar_mb} MB · cifrada)."}
+            return {"ok": False, "message": f"⚠️ Error confirmando copia en S3 UE (HTTP {rc.status_code})."}
+        except Exception as exc:
+            return {"ok": False, "message": f"⚠️ Error subiendo configuración a S3 UE: {str(exc)[:110]}"}
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    # Fallback clásico directo al Control Plane
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            r = await client.post(
+                f"{base}/api/companion/local-backup/upload",
+                headers=hdrs,
+                data={"trigger": trigger},
+                files={"archive": ("companion_backup.tar.gz", tar_bytes, "application/gzip")},
+            )
+        if r.status_code == 401:
+            return {"ok": False, "unauthorized": True}
+        if r.status_code == 200:
+            return {"ok": True, "storage": "direct", "message": f"Copia de configuración subida a la nube UE ({tar_mb} MB)."}
+        return {"ok": False, "message": f"⚠️ Error subiendo configuración a nube (HTTP {r.status_code})."}
+    except Exception as exc:
+        return {"ok": False, "message": f"⚠️ Sin subida a nube: {str(exc)[:100]}"}
+
+
 async def sync_verified_db_rescue_to_cloud(
     control_url: str,
     token: str,
@@ -372,7 +542,74 @@ async def sync_verified_db_rescue_to_cloud(
 
     tmp_dir = Path(res["tmp_dir"])
     gz_path = Path(res["gz_path"])
+    gz_mb = round(res["gz_bytes"] / (1024 * 1024), 2)
     try:
+        # Intentar subida directa cifrada (DPENC2) a S3 UE mediante URL prefirmada
+        req_data: dict[str, Any] = {"mode": "direct"}
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                rq = await client.post(
+                    f"{base}/api/companion/local-db-rescue/request-upload",
+                    headers=hdrs,
+                    json={"gz_bytes": int(res["gz_bytes"])},
+                )
+            if rq.status_code == 401:
+                return {"ok": False, "unauthorized": True}
+            if rq.status_code == 200:
+                req_data = rq.json()
+        except Exception:
+            req_data = {"mode": "direct"}
+
+        if req_data.get("mode") == "s3" and req_data.get("upload_url"):
+            enc_path = tmp_dir / "home-assistant_v2.db.gz.enc"
+            await asyncio.to_thread(
+                encrypt_dpenc2_file,
+                gz_path,
+                enc_path,
+                str(req_data["enc_key_hex"]),
+                str(req_data["mac_key_hex"]),
+            )
+            enc_size = enc_path.stat().st_size
+
+            async def _file_chunks():
+                with open(enc_path, "rb") as f:
+                    while True:
+                        ch = f.read(1024 * 1024)
+                        if not ch:
+                            break
+                        yield ch
+
+            async with httpx.AsyncClient(timeout=600.0) as s3_cli:
+                rp = await s3_cli.put(
+                    str(req_data["upload_url"]),
+                    content=_file_chunks(),
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "Content-Length": str(enc_size),
+                    },
+                )
+            if rp.status_code not in (200, 201, 204):
+                return {"ok": False, "message": f"Error subiendo BD verificada a S3 UE (HTTP {rp.status_code})."}
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                rc = await client.post(
+                    f"{base}/api/companion/local-db-rescue/confirm-upload",
+                    headers=hdrs,
+                    json={
+                        "copy_id": req_data["copy_id"],
+                        "raw_bytes": int(res["raw_bytes"]),
+                        "gz_bytes": int(res["gz_bytes"]),
+                        "statistics_rows": int(res["statistics_rows"]),
+                        "sha256": str(res["sha256"]),
+                        "trigger": trigger,
+                    },
+                )
+            if rc.status_code == 401:
+                return {"ok": False, "unauthorized": True}
+            if rc.status_code == 200:
+                return {"ok": True, "uploaded": True, "storage": "s3", "message": f"BD histórica verificada (pre-ITV) subida directamente a S3 UE ({gz_mb} MB · cifrada)."}
+            return {"ok": False, "message": f"Error confirmando BD en S3 UE (HTTP {rc.status_code}): {rc.text[:120]}"}
+
+        # Fallback clásico al Control Plane
         async with httpx.AsyncClient(timeout=300.0) as client:
             with open(gz_path, "rb") as fgz:
                 ru = await client.post(
@@ -387,7 +624,6 @@ async def sync_verified_db_rescue_to_cloud(
                     files={"db_gz": ("home-assistant_v2.db.gz", fgz, "application/gzip")},
                 )
         if ru.status_code == 200:
-            gz_mb = round(res["gz_bytes"] / (1024 * 1024), 2)
             return {"ok": True, "uploaded": True, "message": f"BD histórica verificada (pre-ITV) subida ({gz_mb} MB)."}
         return {"ok": False, "message": f"Error subiendo BD verificada (HTTP {ru.status_code}): {ru.text[:140]}"}
     except Exception as exc:

@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.4
+
+- **Subida y descarga directa a S3 europeo (Scaleway Object Storage):** las copias de configuración y de base de datos histórica se cifran en tu equipo (AES-256-CTR + HMAC-SHA256) y se transfieren directamente al almacenamiento S3 UE mediante URLs prefirmadas temporales de un solo uso, sin pasar por el Control Plane.
+
 ## v0.5.3
 
 - **Copias locales 10× más rápidas:** las copias locales de configuración ya no vuelcan `home-assistant_v2.db` en segundo plano, completándose en pocos segundos.

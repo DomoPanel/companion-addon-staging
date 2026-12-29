@@ -8,6 +8,7 @@ RUN apk add --no-cache \
     ca-certificates \
     curl \
     iproute2 \
+    openssl \
     restic \
     sqlite \
     wireguard-tools
