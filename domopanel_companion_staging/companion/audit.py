@@ -97,15 +97,21 @@ def inspect_recorder_db(config_dir: Path = CONFIG_DIR, top_n: int = 15) -> dict[
         noisy_candidates = []
         for eid, cnt in rows:
             pct = round((cnt / total) * 100.0, 1)
-            top_list.append({"entity_id": str(eid), "rows": int(cnt), "percent": pct})
-            if pct >= 3.0 and not str(eid).startswith(("person.", "alarm_control_panel.", "lock.")):
-                noisy_candidates.append(str(eid))
+            cnt_i = int(cnt)
+            top_list.append({"entity_id": str(eid), "rows": cnt_i, "percent": pct})
+            if (pct >= 1.5 or cnt_i >= 25000) and not str(eid).startswith(("person.", "alarm_control_panel.", "lock.")):
+                noisy_candidates.append((str(eid), pct, cnt_i))
         info["top_entities"] = top_list
 
         if noisy_candidates:
-            lines = ["recorder:", "  exclude:", "    entities:"]
-            for eid in noisy_candidates[:8]:
-                lines.append(f"      - {eid}")
+            lines = [
+                "# Revisa esta lista y quita las entidades cuyo histórico SÍ quieras conservar",
+                "recorder:",
+                "  exclude:",
+                "    entities:",
+            ]
+            for eid, pct, cnt_i in noisy_candidates[:10]:
+                lines.append(f"      - {eid}  # {pct}% · {cnt_i:,} registros".replace(",", "."))
             info["recommended_recorder_exclude"] = "\n".join(lines)
     except Exception as exc:
         info["error"] = f"No se pudo analizar la base de datos: {str(exc)[:140]}"

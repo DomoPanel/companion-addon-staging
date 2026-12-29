@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.6
+
+- **Auditoría ITV (`recorder: exclude`) más completa:** ahora sugiere hasta los 10 dispositivos más ruidosos (desde el 1,5 % del total o más de 25.000 registros) indicando en cada línea el porcentaje y número de registros para que elijas fácilmente cuáles excluir.
+
 ## v0.5.5
 
 - **Mensajes de estado simplificados:** textos más claros y limpios durante la subida y descarga de copias en la nube.
