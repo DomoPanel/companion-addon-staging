@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-_FALLBACK_VERSION = "0.5.2"
+_FALLBACK_VERSION = "0.5.3"
 
 
 def _detect_addon_version() -> str:

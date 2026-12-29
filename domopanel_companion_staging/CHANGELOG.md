@@ -1,5 +1,11 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.3
+
+- **Copias locales 10× más rápidas:** las copias locales de configuración ya no vuelcan `home-assistant_v2.db` en segundo plano, completándose en pocos segundos.
+- **Progreso real asíncrono (sin bloqueos de Ingress):** el botón de copia inicia el proceso en segundo plano y muestra cada paso en directo (copia local, empaquetado, subida en MB a Nube UE y pre-ITV de BD si se marcó).
+- **Restauración directa desde copias de configuración en Nube UE:** ya puedes restaurar desde cualquiera de tus copias de configuración guardadas en la nube europea además de tus copias locales y tus copias completas verificadas con BD.
+
 ## v0.5.2
 
 - **Progreso real en tiempo real al crear copias:** nuevo indicador paso a paso que muestra si la copia es de configuración o completa con base de datos histórica verificada.

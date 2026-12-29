@@ -616,53 +616,49 @@ def run_backup_snapshot(
         if init_res.returncode != 0 and "already initialized" not in (init_res.stderr or "").lower():
             return {"ok": False, "error": f"No se pudo inicializar el repositorio cifrado: {init_res.stderr[:240]}"}
 
-    with tempfile.TemporaryDirectory(prefix="dp_bak_") as tmp:
-        tmp_path = Path(tmp)
-        consistent_db = _safe_sqlite_snapshot(config_dir, tmp_path)
-        targets = [str(config_dir)]
-        if addon_configs_dir.exists():
-            targets.append(str(addon_configs_dir))
-        if consistent_db:
-            targets.append(str(consistent_db))
+    # Copias locales cifradas = SOLO configuración (sin home-assistant_v2.db) para que tarden ~2 s y no inflen el disco
+    targets = [str(config_dir)]
+    if addon_configs_dir.exists():
+        targets.append(str(addon_configs_dir))
 
-        cmd = [
-            "restic",
-            "backup",
-            *targets,
-            "--tag",
-            "domopanel-companion",
-            "--exclude",
-            "home-assistant_v2.db",
-            "--exclude",
-            "home-assistant_v2.db-wal",
-            "--exclude",
-            "home-assistant_v2.db-shm",
-            "--exclude",
-            "*.log*",
-            "--json",
-        ]
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
-        if res.returncode != 0:
-            return {"ok": False, "error": (res.stderr or res.stdout)[:300]}
+    cmd = [
+        "restic",
+        "backup",
+        *targets,
+        "--tag",
+        "domopanel-companion",
+        "--exclude",
+        "home-assistant_v2.db",
+        "--exclude",
+        "home-assistant_v2.db-wal",
+        "--exclude",
+        "home-assistant_v2.db-shm",
+        "--exclude",
+        "*.log*",
+        "--json",
+    ]
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
+    if res.returncode != 0:
+        return {"ok": False, "error": (res.stderr or res.stdout)[:300]}
 
-        snap_id = "latest"
-        for line in reversed((res.stdout or "").splitlines()):
-            try:
-                obj = json.loads(line)
-                if obj.get("message_type") == "summary" and obj.get("snapshot_id"):
-                    snap_id = str(obj["snapshot_id"])[:12]
-                    break
-            except Exception:
-                continue
-        # Rotación automática local: conservar las últimas 10 copias cifradas y liberar espacio antiguo
-        subprocess.run(
-            ["restic", "forget", "--tag", "domopanel-companion", "--keep-last", "10", "--prune"],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-        return {"ok": True, "snapshot_id": snap_id, "engine": "restic", "message": f"Copia local cifrada {snap_id} creada (rotación automática: últimas 10 copias)."}
+    snap_id = "latest"
+    for line in reversed((res.stdout or "").splitlines()):
+        try:
+            obj = json.loads(line)
+            if obj.get("message_type") == "summary" and obj.get("snapshot_id"):
+                snap_id = str(obj["snapshot_id"])[:12]
+                break
+        except Exception:
+            continue
+    # Rotación automática local: conservar las últimas 10 copias cifradas y liberar espacio antiguo
+    subprocess.run(
+        ["restic", "forget", "--tag", "domopanel-companion", "--keep-last", "10", "--prune"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    return {"ok": True, "snapshot_id": snap_id, "engine": "restic", "message": f"Copia local cifrada #{snap_id} creada (solo configuración · máx. 10)."}
 
 
 def list_backup_snapshots(
@@ -757,6 +753,7 @@ async def restore_granular_snapshot(
     config_dir: Path = CONFIG_DIR,
     addon_configs_dir: Path = ADDON_CONFIGS_DIR,
     db_rescue_gz_path: Optional[Path] = None,
+    cloud_tar_gz_path: Optional[Path] = None,
 ) -> dict[str, Any]:
     """Restaura granularmente una categoría concreta creando antes un punto 'Deshacer' automático (24 h)."""
     if not (scope in GRANULAR_SCOPES or scope.startswith("addon:")):
@@ -784,7 +781,33 @@ async def restore_granular_snapshot(
     restored_files: list[str] = []
     try:
         if scope != "database_rescue":
-            if not shutil.which("restic"):
+            if cloud_tar_gz_path and cloud_tar_gz_path.exists():
+                with tempfile.TemporaryDirectory(prefix="dp_cloud_rst_") as tmp:
+                    tmp_path = Path(tmp)
+                    with tarfile.open(cloud_tar_gz_path, "r:gz") as tf:
+                        for member in tf.getmembers():
+                            if member.name.startswith("/") or ".." in Path(member.name).parts:
+                                continue
+                            if member.issym() or member.islnk():
+                                continue
+                            tf.extract(member, path=tmp_path)
+                    src_root = (tmp_path / "addon_configs") if is_addon else (tmp_path / "config")
+                    if not src_root.exists():
+                        return {"ok": False, "error": "La copia de Nube UE no contiene ficheros de configuración válidos.", "undo_id": undo_id}
+                    for src in _resolve_scope_targets(scope, src_root):
+                        if not src.exists():
+                            continue
+                        rel = src.relative_to(src_root)
+                        dst = base_root / rel
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        if src.is_dir():
+                            if dst.exists():
+                                shutil.rmtree(dst)
+                            shutil.copytree(src, dst)
+                        else:
+                            shutil.copy2(src, dst)
+                        restored_files.append(rel.as_posix())
+            elif not shutil.which("restic"):
                 snap_dir = DATA_DIR / "snapshots_dev" / Path(snapshot_id).name
                 src_root = (snap_dir / "addon_configs") if is_addon else (snap_dir / "config")
                 if not src_root.exists():

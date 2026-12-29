@@ -480,13 +480,123 @@ async def api_backups_status():
     return dict(_BACKUP_JOB_STATE)
 
 
+async def _run_backup_job_bg(state: dict[str, Any], opts: dict[str, Any], refresh_db_rescue: bool) -> None:
+    total_steps = 3 if refresh_db_rescue else 2
+    try:
+        _set_backup_job(
+            step=1,
+            step_label=f"Paso 1/{total_steps}: Creando copia local cifrada de configuración…",
+            percent=15,
+        )
+        res = await asyncio.to_thread(run_backup_snapshot, password=get_local_restic_password())
+        cloud_uploaded = False
+        cloud_detail = ""
+        token = (state.get("companion_token") or "").strip()
+        control_url = (state.get("control_url") or opts["control_url"]).rstrip("/")
+
+        _set_backup_job(
+            step=2,
+            step_label=f"Paso 2/{total_steps}: Empaquetando copia granular de configuración…",
+            percent=42 if not refresh_db_rescue else 35,
+        )
+        ok_tar, tar_bytes, tar_msg = await asyncio.to_thread(build_local_cloud_tar_gz)
+        if ok_tar and tar_bytes:
+            tar_mb = round(len(tar_bytes) / (1024 * 1024), 2)
+            _set_backup_job(
+                step=2,
+                step_label=f"Paso 2/{total_steps}: Subiendo copia granular a la nube DomoPanel UE ({tar_mb} MB)…",
+                percent=68 if not refresh_db_rescue else 52,
+            )
+            try:
+                async with httpx.AsyncClient(timeout=90.0) as client:
+                    r = await client.post(
+                        f"{control_url}/api/companion/local-backup/upload",
+                        headers={"Authorization": f"Bearer {token}"},
+                        data={"trigger": "manual"},
+                        files={"archive": ("companion_backup.tar.gz", tar_bytes, "application/gzip")},
+                    )
+                    if r.status_code == 401:
+                        _wipe_local_pairing(state)
+                        _set_backup_job(
+                            running=False,
+                            done=True,
+                            ok=False,
+                            percent=100,
+                            step_label="Sesión desvinculada",
+                            message="Este hogar fue desvinculado desde DomoPanel. Vuelve a vincularlo.",
+                        )
+                        return
+                    if r.status_code == 200:
+                        cloud_uploaded = True
+                        cloud_detail = f"Copia de configuración subida a la nube UE ({tar_mb} MB)."
+                    else:
+                        cloud_detail = f"⚠️ Error subiendo configuración a nube (HTTP {r.status_code})."
+            except Exception as exc:
+                cloud_detail = f"⚠️ Sin subida a nube: {str(exc)[:100]}"
+        else:
+            cloud_detail = f"⚠️ Subida de configuración a nube omitida: {tar_msg}"
+
+        # En ejecución MANUAL respetamos estrictamente el checkbox
+        db_detail = ""
+        if refresh_db_rescue and token and control_url:
+            _set_backup_job(
+                step=3,
+                step_label="Paso 3/3: Ejecutando pre-ITV anti-corrupción y subiendo BD histórica a la nube UE…",
+                percent=78,
+            )
+            db_sync = await sync_verified_db_rescue_to_cloud(
+                control_url,
+                token,
+                force=True,
+                trigger="manual",
+            )
+            if db_sync.get("unauthorized"):
+                _wipe_local_pairing(state)
+                _set_backup_job(
+                    running=False,
+                    done=True,
+                    ok=False,
+                    percent=100,
+                    step_label="Sesión desvinculada",
+                    message="Este hogar fue desvinculado desde DomoPanel. Vuelve a vincularlo.",
+                )
+                return
+            if db_sync.get("message"):
+                db_detail = str(db_sync["message"])
+
+        if res.get("ok") or cloud_uploaded:
+            state["last_backup_at"] = datetime.now(timezone.utc).isoformat()
+            save_state(state)
+        parts = [p for p in (str(res.get("message") or ""), cloud_detail, db_detail) if p]
+        final_msg = " · ".join(parts) if parts else "Copia completada."
+        ok_final = bool(res.get("ok") or cloud_uploaded)
+        _set_backup_job(
+            running=False,
+            step=total_steps,
+            step_label="Copia completada correctamente" if ok_final else "Copia finalizada con incidencias",
+            percent=100,
+            done=True,
+            ok=ok_final,
+            message=final_msg,
+        )
+    except Exception as exc:
+        _set_backup_job(
+            running=False,
+            done=True,
+            ok=False,
+            percent=100,
+            step_label="Error ejecutando la copia",
+            message=str(exc)[:180],
+        )
+
+
 @app.post("/api/backups/run")
 async def api_backups_run(request: Request = None):
     state = await _require_paired_live("backup_granular")
     if _BACKUP_JOB_STATE.get("running"):
         return JSONResponse(
-            {"ok": False, "busy": True, "message": "Ya hay una copia en curso. Espera a que termine."},
-            status_code=409,
+            {"ok": True, "started": False, "busy": True, "status": dict(_BACKUP_JOB_STATE), "message": "Ya hay una copia en curso."},
+            status_code=202,
         )
     opts = load_options()
     refresh_db_rescue = False
@@ -505,94 +615,17 @@ async def api_backups_run(request: Request = None):
         mode=mode,
         step=1,
         total_steps=total_steps,
-        step_label="Paso 1/{}: Creando copia local cifrada de configuración…".format(total_steps),
-        percent=18,
+        step_label=f"Paso 1/{total_steps}: Creando copia local cifrada de configuración…",
+        percent=12,
         done=False,
         ok=False,
         message="",
     )
-
-    try:
-        res = await asyncio.to_thread(run_backup_snapshot, password=get_local_restic_password())
-        cloud_uploaded = False
-        cloud_detail = ""
-        token = (state.get("companion_token") or "").strip()
-        control_url = (state.get("control_url") or opts["control_url"]).rstrip("/")
-
-        _set_backup_job(
-            step=2,
-            step_label="Paso 2/{}: Empaquetando y subiendo copia de configuración a la nube UE…".format(total_steps),
-            percent=52 if not refresh_db_rescue else 42,
-        )
-        ok_tar, tar_bytes, tar_msg = await asyncio.to_thread(build_local_cloud_tar_gz)
-        if ok_tar and tar_bytes:
-            try:
-                async with httpx.AsyncClient(timeout=90.0) as client:
-                    r = await client.post(
-                        f"{control_url}/api/companion/local-backup/upload",
-                        headers={"Authorization": f"Bearer {token}"},
-                        data={"trigger": "manual"},
-                        files={"archive": ("companion_backup.tar.gz", tar_bytes, "application/gzip")},
-                    )
-                    if r.status_code == 401:
-                        _wipe_local_pairing(state)
-                        raise HTTPException(401, "Este hogar fue desvinculado desde DomoPanel. Vuelve a vincularlo.")
-                    if r.status_code == 200:
-                        cloud_uploaded = True
-                        cloud_detail = "Copia de configuración subida a la nube DomoPanel UE."
-                    else:
-                        cloud_detail = f"⚠️ Error subiendo configuración a nube (HTTP {r.status_code})."
-            except HTTPException:
-                raise
-            except Exception as exc:
-                cloud_detail = f"⚠️ Sin subida a nube: {str(exc)[:100]}"
-        else:
-            cloud_detail = f"⚠️ Subida de configuración a nube omitida: {tar_msg}"
-
-        # En ejecución MANUAL respetamos estrictamente el checkbox: SOLO hacemos pre-ITV y subida de BD si el usuario la marcó
-        db_detail = ""
-        if refresh_db_rescue and token and control_url:
-            _set_backup_job(
-                step=3,
-                step_label="Paso 3/3: Ejecutando pre-ITV anti-corrupción y subiendo BD histórica a la nube UE…",
-                percent=76,
-            )
-            db_sync = await sync_verified_db_rescue_to_cloud(
-                control_url,
-                token,
-                force=True,
-                trigger="manual",
-            )
-            if db_sync.get("unauthorized"):
-                _wipe_local_pairing(state)
-                raise HTTPException(401, "Este hogar fue desvinculado desde DomoPanel. Vuelve a vincularlo.")
-            if db_sync.get("message"):
-                db_detail = str(db_sync["message"])
-
-        if res.get("ok") or cloud_uploaded:
-            state["last_backup_at"] = datetime.now(timezone.utc).isoformat()
-            save_state(state)
-        res["cloud_uploaded"] = cloud_uploaded
-        parts = [p for p in (str(res.get("message") or ""), cloud_detail, db_detail) if p]
-        if parts:
-            res["message"] = " · ".join(parts)
-        ok_final = bool(res.get("ok") or cloud_uploaded)
-        _set_backup_job(
-            running=False,
-            step=total_steps,
-            step_label="Copia completada" if ok_final else "Copia finalizada con incidencias",
-            percent=100,
-            done=True,
-            ok=ok_final,
-            message=str(res.get("message") or ""),
-        )
-        return JSONResponse(res, status_code=200 if ok_final else 500)
-    except HTTPException as exc:
-        _set_backup_job(running=False, done=True, ok=False, percent=100, step_label="Error", message=str(exc.detail))
-        raise
-    except Exception as exc:
-        _set_backup_job(running=False, done=True, ok=False, percent=100, step_label="Error", message=str(exc)[:180])
-        return JSONResponse({"ok": False, "error": str(exc)[:180]}, status_code=500)
+    asyncio.create_task(_run_backup_job_bg(dict(state), dict(opts), refresh_db_rescue))
+    return JSONResponse(
+        {"ok": True, "started": True, "mode": mode, "status": dict(_BACKUP_JOB_STATE)},
+        status_code=202,
+    )
 
 
 @app.post("/api/backups/restore")
@@ -602,18 +635,51 @@ async def api_backups_restore(request: Request):
     snap_id = str(body.get("snapshot_id") or "").strip()
     scope = str(body.get("scope") or "").strip()
     db_copy_id = str(body.get("db_copy_id") or "").strip()
+    source = str(body.get("source") or "local").strip()
     if not scope or (scope != "database_rescue" and not snap_id):
         raise HTTPException(400, "Debes indicar snapshot_id y categoría (scope).")
     opts = load_options()
 
     tmp_db_dir = None
     db_gz_path: Optional[Path] = None
+    tmp_cfg_dir = None
+    cloud_tar_path: Optional[Path] = None
+    token = (state.get("companion_token") or "").strip()
+    control_url = (state.get("control_url") or opts["control_url"]).rstrip("/")
+
+    if source == "cloud_cfg" and scope != "database_rescue":
+        import shutil as _shutil
+        import tempfile as _tempfile
+
+        clean_sid = re.sub(r"[^0-9_]", "", snap_id)
+        if not clean_sid:
+            raise HTTPException(400, "Identificador de copia en nube UE no válido.")
+        tmp_cfg_dir = Path(_tempfile.mkdtemp(prefix="dp_dl_cfg_"))
+        cloud_tar_path = tmp_cfg_dir / f"cfg_{clean_sid}.tar.gz"
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                async with client.stream(
+                    "GET",
+                    f"{control_url}/api/companion/local-backup/{clean_sid}",
+                    headers={"Authorization": f"Bearer {token}"},
+                ) as rc:
+                    if rc.status_code != 200:
+                        _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
+                        return JSONResponse(
+                            {"ok": False, "error": f"No se pudo descargar la copia de configuración de Nube UE (HTTP {rc.status_code})."},
+                            status_code=400,
+                        )
+                    with open(cloud_tar_path, "wb") as fout:
+                        async for chunk in rc.aiter_bytes(512 * 1024):
+                            fout.write(chunk)
+        except Exception as exc:
+            _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
+            return JSONResponse({"ok": False, "error": f"Error descargando copia de Nube UE: {str(exc)[:140]}"}, status_code=502)
+
     if scope in ("database_rescue", "full_with_db"):
         import shutil as _shutil
         import tempfile as _tempfile
 
-        token = (state.get("companion_token") or "").strip()
-        control_url = (state.get("control_url") or opts["control_url"]).rstrip("/")
         tmp_db_dir = Path(_tempfile.mkdtemp(prefix="dp_dl_db_"))
         db_gz_path = tmp_db_dir / "home-assistant_v2.db.gz"
         dl_url = f"{control_url}/api/companion/local-db-rescue/download"
@@ -628,6 +694,8 @@ async def api_backups_restore(request: Request):
                 ) as rd:
                     if rd.status_code != 200:
                         _shutil.rmtree(tmp_db_dir, ignore_errors=True)
+                        if tmp_cfg_dir:
+                            _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
                         return JSONResponse(
                             {"ok": False, "error": f"No hay copia verificada de BD disponible en la nube (HTTP {rd.status_code})."},
                             status_code=400,
@@ -637,6 +705,8 @@ async def api_backups_restore(request: Request):
                             fout.write(chunk)
         except Exception as exc:
             _shutil.rmtree(tmp_db_dir, ignore_errors=True)
+            if tmp_cfg_dir:
+                _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
             return JSONResponse({"ok": False, "error": f"Error descargando BD verificada: {str(exc)[:140]}"}, status_code=502)
 
     try:
@@ -645,11 +715,14 @@ async def api_backups_restore(request: Request):
             scope=scope,
             password=get_local_restic_password(),
             db_rescue_gz_path=db_gz_path,
+            cloud_tar_gz_path=cloud_tar_path,
         )
     finally:
+        import shutil as _shutil
         if tmp_db_dir:
-            import shutil as _shutil
             _shutil.rmtree(tmp_db_dir, ignore_errors=True)
+        if tmp_cfg_dir:
+            _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
 
     if res.get("undo_id"):
         state = load_state()
