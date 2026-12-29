@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.8
+
+- **Tamaño real sin comprimir en todas las copias:** las copias locales y en la nube muestran ahora de forma uniforme el tamaño real de tus datos (sin hashes técnicos internos).
+
 ## v0.5.7
 
 - **Visión IA más sencilla en 1 clic:** autodetección en vivo de tus cámaras (`camera.*`), sensores de movimiento (`binary_sensor.*`) y servicios de aviso (`notify.*`), además de instalación automática del `shell_command` en `configuration.yaml` con copia de seguridad previa.

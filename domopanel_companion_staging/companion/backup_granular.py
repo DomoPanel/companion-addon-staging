@@ -402,12 +402,80 @@ def decrypt_dpenc2_file(src_path: Path, dst_path: Path, enc_key_hex: str, mac_ke
         tmp_ct.unlink(missing_ok=True)
 
 
+def measure_local_config_raw_bytes(
+    config_dir: Path = CONFIG_DIR,
+    addon_configs_dir: Path = ADDON_CONFIGS_DIR,
+) -> int:
+    """Calcula el tamaño lógico sin comprimir de la configuración local (excluyendo BD y logs)."""
+    total = 0
+    if config_dir.exists():
+        for p in config_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(config_dir)
+            if any(part in _CLOUD_EXCLUDE_PARTS for part in rel.parts):
+                continue
+            name_low = p.name.lower()
+            if name_low.startswith("home-assistant_v2.db") or name_low.endswith(".log") or ".log." in name_low:
+                continue
+            try:
+                total += p.stat().st_size
+            except Exception:
+                pass
+    if addon_configs_dir.exists():
+        for p in addon_configs_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(addon_configs_dir)
+            if any(part in _CLOUD_EXCLUDE_PARTS for part in rel.parts):
+                continue
+            if p.name.lower().endswith(".log"):
+                continue
+            try:
+                total += p.stat().st_size
+            except Exception:
+                pass
+    return total
+
+
+def _save_local_snap_size(snap_id: str, raw_bytes: int) -> None:
+    p = DATA_DIR / "local_snap_sizes.json"
+    data: dict[str, int] = {}
+    if p.exists():
+        try:
+            loaded = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = {str(k): int(v) for k, v in loaded.items()}
+        except Exception:
+            data = {}
+    data[str(snap_id)[:12]] = int(raw_bytes)
+    if len(data) > 40:
+        for k in list(data.keys())[:-40]:
+            data.pop(k, None)
+    try:
+        p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _load_local_snap_sizes() -> dict[str, int]:
+    p = DATA_DIR / "local_snap_sizes.json"
+    if not p.exists():
+        return {}
+    try:
+        loaded = json.loads(p.read_text(encoding="utf-8"))
+        return {str(k): int(v) for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+    except Exception:
+        return {}
+
+
 async def upload_local_config_backup(
     control_url: str,
     token: str,
     tar_bytes: bytes,
     *,
     trigger: str = "manual",
+    raw_size_bytes: int = 0,
 ) -> dict[str, Any]:
     """Sube la copia de configuración directamente a S3 UE cifrada (DPENC2) mediante URL prefirmada,
     con fallback automático al Control Plane si S3 no está configurado."""
@@ -458,6 +526,7 @@ async def upload_local_config_backup(
                         "snap_id": req_data["snap_id"],
                         "trigger": trigger,
                         "plain_size_bytes": len(tar_bytes),
+                        "raw_size_bytes": int(raw_size_bytes or 0),
                     },
                 )
             if rc.status_code == 401:
@@ -878,14 +947,19 @@ def run_backup_snapshot(
         return {"ok": False, "error": (res.stderr or res.stdout)[:300]}
 
     snap_id = "latest"
+    raw_processed = 0
     for line in reversed((res.stdout or "").splitlines()):
         try:
             obj = json.loads(line)
             if obj.get("message_type") == "summary" and obj.get("snapshot_id"):
                 snap_id = str(obj["snapshot_id"])[:12]
+                raw_processed = int(obj.get("total_bytes_processed") or 0)
                 break
         except Exception:
             continue
+    if raw_processed <= 0:
+        raw_processed = measure_local_config_raw_bytes(config_dir, addon_configs_dir)
+    _save_local_snap_size(snap_id, raw_processed)
     # Rotación automática local: conservar las últimas 10 copias cifradas y liberar espacio antiguo
     subprocess.run(
         ["restic", "forget", "--tag", "domopanel-companion", "--keep-last", "10", "--prune"],
@@ -894,7 +968,8 @@ def run_backup_snapshot(
         text=True,
         timeout=180,
     )
-    return {"ok": True, "snapshot_id": snap_id, "engine": "restic", "message": f"Copia local cifrada #{snap_id} creada (solo configuración · máx. 10)."}
+    size_mb = round(raw_processed / (1024 * 1024), 2)
+    return {"ok": True, "snapshot_id": snap_id, "size_mb": size_mb, "raw_bytes": raw_processed, "engine": "restic", "message": f"Copia local cifrada creada ({size_mb} MB · máx. 10)."}
 
 
 def list_backup_snapshots(
@@ -925,15 +1000,21 @@ def list_backup_snapshots(
     res = subprocess.run(["restic", "snapshots", "--json"], env=env, capture_output=True, text=True, timeout=25)
     if res.returncode != 0:
         return []
+    saved_sizes = _load_local_snap_sizes()
+    fallback_raw = measure_local_config_raw_bytes()
     try:
         raw = json.loads(res.stdout or "[]")
         out = []
         for s in sorted(raw, key=lambda x: x.get("time", ""), reverse=True)[:30]:
+            sid = str(s.get("short_id") or s.get("id", ""))[:12]
+            summ = s.get("summary") if isinstance(s.get("summary"), dict) else {}
+            rbytes = int(summ.get("total_bytes_processed") or saved_sizes.get(sid) or fallback_raw or 0)
             out.append({
-                "id": str(s.get("short_id") or s.get("id", ""))[:12],
+                "id": sid,
                 "time": s.get("time", ""),
                 "hostname": s.get("hostname", ""),
                 "tags": s.get("tags") or [],
+                "size_mb": round(rbytes / (1024 * 1024), 2) if rbytes > 0 else 0,
                 "engine": "restic",
             })
         return out

@@ -511,7 +511,13 @@ async def _run_backup_job_bg(state: dict[str, Any], opts: dict[str, Any], refres
                 step_label=f"Paso 2/{total_steps}: Subiendo copia a la nube ({tar_mb} MB)…",
                 percent=68 if not refresh_db_rescue else 52,
             )
-            up_res = await upload_local_config_backup(control_url, token, tar_bytes, trigger="manual")
+            up_res = await upload_local_config_backup(
+                control_url,
+                token,
+                tar_bytes,
+                trigger="manual",
+                raw_size_bytes=int(res.get("raw_bytes") or 0),
+            )
             if up_res.get("unauthorized"):
                 _wipe_local_pairing(state)
                 _set_backup_job(

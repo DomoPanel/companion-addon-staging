@@ -139,7 +139,13 @@ async def send_single_heartbeat() -> dict[str, Any]:
                 ok_tar, tar_bytes, tar_msg = await asyncio.to_thread(build_local_cloud_tar_gz)
                 if ok_tar and tar_bytes:
                     try:
-                        await upload_local_config_backup(control_url, token, tar_bytes, trigger="scheduled")
+                        await upload_local_config_backup(
+                            control_url,
+                            token,
+                            tar_bytes,
+                            trigger="scheduled",
+                            raw_size_bytes=int(bak.get("raw_bytes") or 0),
+                        )
                     except Exception:
                         pass
                 # Si el hogar tiene Plan Backup Completo + Escudo BD, pasar pre-ITV diaria y subir BD verificada
