@@ -506,7 +506,7 @@ async def _run_backup_job_bg(state: dict[str, Any], opts: dict[str, Any], refres
             tar_mb = round(len(tar_bytes) / (1024 * 1024), 2)
             _set_backup_job(
                 step=2,
-                step_label=f"Paso 2/{total_steps}: Cifrando y subiendo copia granular directo a S3 UE ({tar_mb} MB)…",
+                step_label=f"Paso 2/{total_steps}: Subiendo copia a la nube ({tar_mb} MB)…",
                 percent=68 if not refresh_db_rescue else 52,
             )
             up_res = await upload_local_config_backup(control_url, token, tar_bytes, trigger="manual")
@@ -659,7 +659,7 @@ async def api_backups_restore(request: Request):
                     async with s3_cli.stream("GET", str(ps["download_url"])) as rs3:
                         if rs3.status_code != 200:
                             _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
-                            return JSONResponse({"ok": False, "error": f"Error descargando copia desde S3 UE (HTTP {rs3.status_code})."}, status_code=502)
+                            return JSONResponse({"ok": False, "error": f"Error descargando copia desde la nube (HTTP {rs3.status_code})."}, status_code=502)
                         with open(enc_p, "wb") as fout:
                             async for chunk in rs3.aiter_bytes(512 * 1024):
                                 fout.write(chunk)
@@ -707,7 +707,7 @@ async def api_backups_restore(request: Request):
                             _shutil.rmtree(tmp_db_dir, ignore_errors=True)
                             if tmp_cfg_dir:
                                 _shutil.rmtree(tmp_cfg_dir, ignore_errors=True)
-                            return JSONResponse({"ok": False, "error": f"Error descargando BD desde S3 UE (HTTP {rs3.status_code})."}, status_code=502)
+                            return JSONResponse({"ok": False, "error": f"Error descargando BD desde la nube (HTTP {rs3.status_code})."}, status_code=502)
                         with open(enc_p, "wb") as fout:
                             async for chunk in rs3.aiter_bytes(1024 * 1024):
                                 fout.write(chunk)

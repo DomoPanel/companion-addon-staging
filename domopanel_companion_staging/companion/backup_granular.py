@@ -449,7 +449,7 @@ async def upload_local_config_backup(
                     headers={"Content-Type": "application/octet-stream"},
                 )
             if rp.status_code not in (200, 201, 204):
-                return {"ok": False, "message": f"⚠️ Error subiendo copia a S3 UE (HTTP {rp.status_code})."}
+                return {"ok": False, "message": f"⚠️ Error subiendo copia a la nube (HTTP {rp.status_code})."}
             async with httpx.AsyncClient(timeout=25.0) as client:
                 rc = await client.post(
                     f"{base}/api/companion/local-backup/confirm-upload",
@@ -463,10 +463,10 @@ async def upload_local_config_backup(
             if rc.status_code == 401:
                 return {"ok": False, "unauthorized": True}
             if rc.status_code == 200:
-                return {"ok": True, "storage": "s3", "message": f"Copia de configuración subida directamente a S3 UE ({tar_mb} MB · cifrada)."}
-            return {"ok": False, "message": f"⚠️ Error confirmando copia en S3 UE (HTTP {rc.status_code})."}
+                return {"ok": True, "storage": "s3", "message": f"Copia de configuración subida a la nube ({tar_mb} MB)."}
+            return {"ok": False, "message": f"⚠️ Error confirmando copia en la nube (HTTP {rc.status_code})."}
         except Exception as exc:
-            return {"ok": False, "message": f"⚠️ Error subiendo configuración a S3 UE: {str(exc)[:110]}"}
+            return {"ok": False, "message": f"⚠️ Error subiendo configuración a la nube: {str(exc)[:110]}"}
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -589,7 +589,7 @@ async def sync_verified_db_rescue_to_cloud(
                     },
                 )
             if rp.status_code not in (200, 201, 204):
-                return {"ok": False, "message": f"Error subiendo BD verificada a S3 UE (HTTP {rp.status_code})."}
+                return {"ok": False, "message": f"Error subiendo BD verificada a la nube (HTTP {rp.status_code})."}
             async with httpx.AsyncClient(timeout=30.0) as client:
                 rc = await client.post(
                     f"{base}/api/companion/local-db-rescue/confirm-upload",
@@ -606,8 +606,8 @@ async def sync_verified_db_rescue_to_cloud(
             if rc.status_code == 401:
                 return {"ok": False, "unauthorized": True}
             if rc.status_code == 200:
-                return {"ok": True, "uploaded": True, "storage": "s3", "message": f"BD histórica verificada (pre-ITV) subida directamente a S3 UE ({gz_mb} MB · cifrada)."}
-            return {"ok": False, "message": f"Error confirmando BD en S3 UE (HTTP {rc.status_code}): {rc.text[:120]}"}
+                return {"ok": True, "uploaded": True, "storage": "s3", "message": f"BD histórica verificada (pre-ITV) subida a la nube ({gz_mb} MB)."}
+            return {"ok": False, "message": f"Error confirmando BD en la nube (HTTP {rc.status_code}): {rc.text[:120]}"}
 
         # Fallback clásico al Control Plane
         async with httpx.AsyncClient(timeout=300.0) as client:

@@ -1,8 +1,12 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.5
+
+- **Mensajes de estado simplificados:** textos más claros y limpios durante la subida y descarga de copias en la nube.
+
 ## v0.5.4
 
-- **Subida y descarga directa a S3 europeo (Scaleway Object Storage):** las copias de configuración y de base de datos histórica se cifran en tu equipo (AES-256-CTR + HMAC-SHA256) y se transfieren directamente al almacenamiento S3 UE mediante URLs prefirmadas temporales de un solo uso, sin pasar por el Control Plane.
+- **Subida y descarga cifrada optimizada a la nube europea:** las copias de configuración y de base de datos histórica se cifran en tu equipo y se transfieren de forma directa y segura a la nube europea de DomoPanel, mejorando velocidad y fiabilidad.
 
 ## v0.5.3
 
