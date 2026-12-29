@@ -157,7 +157,7 @@ def install_vision_shell_command_safely(
     token: str,
     config_dir: Path = CONFIG_DIR,
 ) -> tuple[bool, str, str]:
-    """Inserta o actualiza shell_command.domopanel_ojo_ia en configuration.yaml con copia previa .bak."""
+    """Inserta o actualiza shell_command.domopanel_vision_ia en configuration.yaml con copia previa .bak."""
     cfg_path = config_dir / "configuration.yaml"
     if not cfg_path.exists():
         return False, "No se encontró /config/configuration.yaml.", ""
@@ -172,8 +172,8 @@ def install_vision_shell_command_safely(
 
     base = control_url.rstrip("/")
     entry_block = (
-        "  domopanel_ojo_ia: >-\n"
-        "    (ls -1t /config/www/ojo_ia_*.jpg 2>/dev/null | tail -n +31 | xargs -r rm -f) >/dev/null 2>&1;\n"
+        "  domopanel_vision_ia: >-\n"
+        "    (ls -1t /config/www/vision_ia_*.jpg 2>/dev/null | tail -n +31 | xargs -r rm -f) >/dev/null 2>&1;\n"
         f'    curl -fsS -X POST "{base}/api/companion/vision/analyze"\n'
         f'    -H "Authorization: Bearer {token}"\n'
         "    -F \"camera_id={{ camera_id | default('') }}\"\n"
@@ -199,12 +199,12 @@ def install_vision_shell_command_safely(
             if lines[j].strip() and not lines[j].startswith((" ", "\t", "#")):
                 end_idx = j
                 break
-        # Eliminar domopanel_ojo_ia previa si ya existía dentro de shell_command
+        # Eliminar domopanel_vision_ia / domopanel_ojo_ia previa si ya existía dentro de shell_command
         sub = lines[sc_idx + 1 : end_idx]
         new_sub: list[str] = []
         skip_ojo = False
         for ln in sub:
-            if re.match(r"^[ \t]{1,4}domopanel_ojo_ia\s*:", ln):
+            if re.match(r"^[ \t]{1,4}domopanel_(?:ojo|vision)_ia\s*:", ln):
                 skip_ojo = True
                 continue
             if skip_ojo:
@@ -221,7 +221,7 @@ def install_vision_shell_command_safely(
     cfg_path.write_text(new_raw, encoding="utf-8")
     return (
         True,
-        f"shell_command.domopanel_ojo_ia instalado en configuration.yaml (copia previa: {bak_name}). Reinicia Home Assistant 1 vez para activarlo.",
+        f"shell_command.domopanel_vision_ia instalado en configuration.yaml (copia previa: {bak_name}). Reinicia Home Assistant 1 vez para activarlo.",
         bak_name,
     )
 

@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.10
+
+- **Visión IA renombrado a `shell_command.domopanel_vision_ia`:** el instalador automático en `configuration.yaml` usa ahora `domopanel_vision_ia` (y sustituye limpiamente el antiguo `domopanel_ojo_ia` si ya existía), junto con la nueva Matriz 3×3 y enrutamiento inteligente al móvil HA.
+
 ## v0.5.9
 
 - **Creación automática de automatizaciones de Visión IA en 1 clic:** ya no hace falta copiar y pegar YAML; pulsa un botón en cada cámara para crear o actualizar la automatización «Visión IA <cámara>» directamente en tu Home Assistant y recargarla al instante.
