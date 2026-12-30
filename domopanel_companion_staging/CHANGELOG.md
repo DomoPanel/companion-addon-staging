@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.13
+
+- **Detección instantánea de versión actualizada:** el complemento reporta ahora su versión actual tanto en cada latido como en la cabecera de Ingress, desbloqueando el panel al instante tras actualizar sin tener que re-vincular.
+
 ## v0.5.12
 
 - **Seguridad reforzada en acciones locales (Security by Design):** la creación de automatizaciones de Visión IA construye ahora el YAML localmente dentro del Add-on validando estrictamente cada entidad (`camera.*`, `binary_sensor.*`, `notify.*`) sin aceptar YAML libre desde el navegador, y el `shell_command` valida estrictamente la URL oficial de DomoPanel.

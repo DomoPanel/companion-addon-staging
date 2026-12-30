@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 import httpx
 
+from . import __version__
 from .audit import build_health_audit_report
 from .backup_granular import build_local_cloud_tar_gz, run_backup_snapshot, sync_verified_db_rescue_to_cloud, upload_local_config_backup
 from .config import CONFIG_DIR, get_local_restic_password, load_options, load_state, save_state
@@ -87,6 +88,7 @@ async def send_single_heartbeat() -> dict[str, Any]:
     addons = await fetch_supervisor_addons()
 
     payload = {
+        "addon_version": __version__,
         "ha_version": proto.get("ha_version"),
         "ha_reachable": bool(proto.get("api_reachable")),
         "local_https_detected": bool(proto.get("local_https_detected")),

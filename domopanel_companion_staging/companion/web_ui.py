@@ -933,6 +933,7 @@ async def _proxy_to_cloud_embed(request: Request, remote_subpath: str) -> Respon
     fwd_headers = {
         "Authorization": f"Bearer {token}",
         "X-DP-Embed-Base": embed_base,
+        "X-DP-Addon-Version": __version__,
     }
     ctype = request.headers.get("content-type")
     if ctype:
