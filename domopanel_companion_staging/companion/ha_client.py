@@ -170,12 +170,17 @@ def install_vision_shell_command_safely(
             "",
         )
 
-    base = control_url.rstrip("/")
+    base = (control_url or "").strip().rstrip("/")
+    if not re.match(r"^https://(?:[a-z0-9-]+\.)?(?:domopanel|domohelper)\.com$", base, re.I):
+        return False, "URL de control no autorizada por el complemento.", ""
+    clean_tok = (token or "").strip()
+    if not re.match(r"^[A-Za-z0-9._-]{16,200}$", clean_tok):
+        return False, "Token de vinculación con formato no válido.", ""
     entry_block = (
         "  domopanel_vision_ia: >-\n"
         "    /bin/sh -c '(ls -1t /config/www/vision_ia_*.jpg 2>/dev/null | tail -n +31 | xargs -r rm -f) >/dev/null 2>&1;\n"
         f'    exec curl -fsS -X POST "{base}/api/companion/vision/analyze"\n'
-        f'    -H "Authorization: Bearer {token}"\n'
+        f'    -H "Authorization: Bearer {clean_tok}"\n'
         "    -F \"camera_id=$1\" -F \"camera_name=$2\" -F \"photo=@$3\"'\n"
         "    domopanel \"{{ camera_id | default('') }}\" \"{{ camera_name }}\" \"{{ image_path }}\"\n"
     )
@@ -225,29 +230,129 @@ def install_vision_shell_command_safely(
     )
 
 
+_SAFE_CAM_RE = re.compile(r"^camera\.[a-z0-9_]{1,80}$")
+_SAFE_TRIG_RE = re.compile(r"^(?:binary_sensor|sensor|input_boolean)\.[a-z0-9_]{1,80}$")
+_SAFE_MOB_RE = re.compile(r"^notify\.[a-z0-9_]{1,80}$")
+
+
 def install_vision_automation_safely(
     camera_id: int,
     camera_name: str,
-    automation_yaml: str,
+    camera_entity: str,
+    trigger_entity: str = "",
+    ha_mobile_service: str = "",
     config_dir: Path = CONFIG_DIR,
 ) -> tuple[bool, str, str, bool]:
-    """Crea o actualiza la automatización 'Visión IA <cámara>' en automations.yaml con copia previa .bak."""
-    auto_path = config_dir / "automations.yaml"
-    try:
-        parsed = yaml.safe_load(automation_yaml)
-    except Exception as exc:
-        return False, f"YAML de automatización inválido: {str(exc)[:120]}", "", False
-    if not isinstance(parsed, dict):
-        return False, "Estructura de automatización no válida.", "", False
+    """Crea o actualiza la automatización 'Visión IA <cámara>' en automations.yaml
+    construyendo el YAML localmente a partir de parámetros estrictamente validados
+    (nunca acepta YAML libre desde el navegador)."""
+    if not isinstance(camera_id, int) or camera_id <= 0 or camera_id > 9999999:
+        return False, "Identificador de cámara no válido.", "", False
+    cam_ent = (camera_entity or "").strip().lower()
+    if not _SAFE_CAM_RE.match(cam_ent):
+        return False, "Entidad de cámara no válida (debe tener formato camera.nombre).", "", False
+    trig_ent = (trigger_entity or "").strip().lower()
+    if trig_ent and not _SAFE_TRIG_RE.match(trig_ent):
+        return False, "Sensor de disparo no válido (binary_sensor.*, sensor.* o input_boolean.*).", "", False
+    mob_svc = (ha_mobile_service or "").strip().lower()
+    if mob_svc and not _SAFE_MOB_RE.match(mob_svc):
+        return False, "Servicio móvil HA no válido (debe tener formato notify.mobile_app_*).", "", False
 
-    clean_name = (camera_name or f"Cámara {camera_id}").strip()[:60]
+    clean_name = re.sub(r"[\r\n\t\"'`$<>\\]", " ", (camera_name or f"Cámara {camera_id}")).strip()[:60] or f"Cámara {camera_id}"
+    slug = re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_") or f"cam_{camera_id}"
+    if not trig_ent:
+        trig_ent = f"binary_sensor.movimiento_{slug}"
+
     auto_id = f"domopanel_vision_ia_cam_{int(camera_id)}"
     alias_name = f"Visión IA {clean_name}"
-    entry = {"id": auto_id, "alias": alias_name}
-    for k, v in parsed.items():
-        if k not in ("id", "alias"):
-            entry[k] = v
 
+    persistent_step = {
+        "action": "persistent_notification.create",
+        "data": {
+            "title": "{{ (ojo_res.stdout | from_json).ha_title }}",
+            "message": "{{ (ojo_res.stdout | from_json).ha_message }}\n\n![Captura]({{ local_img }})",
+        },
+    }
+    if mob_svc:
+        notify_step: dict[str, Any] = {
+            "choose": [
+                {
+                    "conditions": [
+                        {
+                            "condition": "template",
+                            "value_template": "{{ (ojo_res.stdout | from_json).max_severity in ['warning', 'critical'] }}",
+                        }
+                    ],
+                    "sequence": [
+                        {
+                            "action": mob_svc,
+                            "data": {
+                                "title": "{{ (ojo_res.stdout | from_json).ha_title }}",
+                                "message": "{{ (ojo_res.stdout | from_json).ha_message }}",
+                                "data": {
+                                    "image": "{{ local_img }}",
+                                    "channel": "{{ 'alarm_stream_max' if (ojo_res.stdout | from_json).max_severity == 'critical' else 'domopanel_aviso' }}",
+                                    "importance": "high",
+                                    "priority": "high",
+                                    "ttl": 0,
+                                    "push": {
+                                        "interruption-level": "{{ 'critical' if (ojo_res.stdout | from_json).max_severity == 'critical' else 'active' }}",
+                                        "sound": {
+                                            "name": "default",
+                                            "critical": "{{ 1 if (ojo_res.stdout | from_json).max_severity == 'critical' else 0 }}",
+                                            "volume": 1.0,
+                                        },
+                                    },
+                                },
+                            },
+                        }
+                    ],
+                }
+            ],
+            "default": [persistent_step],
+        }
+    else:
+        notify_step = persistent_step
+
+    entry: dict[str, Any] = {
+        "id": auto_id,
+        "alias": alias_name,
+        "description": f"Automatización única para {clean_name}. Cada alerta guarda su propia foto única (auto-rotación de las 30 últimas).",
+        "triggers": [{"trigger": "state", "entity_id": trig_ent, "to": "on"}],
+        "conditions": [],
+        "actions": [
+            {
+                "variables": {
+                    "snap_name": f"vision_ia_{slug}_{{{{ now().strftime('%Y%m%d_%H%M%S') }}}}.jpg",
+                    "img_file": "/config/www/{{ snap_name }}",
+                    "local_img": "/local/{{ snap_name }}",
+                }
+            },
+            {
+                "action": "camera.snapshot",
+                "target": {"entity_id": cam_ent},
+                "data": {"filename": "{{ img_file }}"},
+            },
+            {"delay": "00:00:01"},
+            {
+                "action": "shell_command.domopanel_vision_ia",
+                "data": {
+                    "camera_id": str(camera_id),
+                    "camera_name": clean_name,
+                    "image_path": "{{ img_file }}",
+                },
+                "response_variable": "ojo_res",
+            },
+            {
+                "condition": "template",
+                "value_template": "{{ (ojo_res.stdout | from_json).notify_ha | default(false) }}",
+            },
+            notify_step,
+        ],
+        "mode": "single",
+    }
+
+    auto_path = config_dir / "automations.yaml"
     existing: list[Any] = []
     bak_name = ""
     if auto_path.exists():

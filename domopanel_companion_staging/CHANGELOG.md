@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.12
+
+- **Seguridad reforzada en acciones locales (Security by Design):** la creación de automatizaciones de Visión IA construye ahora el YAML localmente dentro del Add-on validando estrictamente cada entidad (`camera.*`, `binary_sensor.*`, `notify.*`) sin aceptar YAML libre desde el navegador, y el `shell_command` valida estrictamente la URL oficial de DomoPanel.
+
 ## v0.5.11
 
 - **Corrección de `shell_command.domopanel_vision_ia`:** ahora invoca explícitamente `/bin/sh -c` con argumentos posicionales seguros para que Home Assistant ejecute correctamente la rotación de fotos y el envío a Visión IA sin error `[Errno 2] No such file or directory: '(ls'`.

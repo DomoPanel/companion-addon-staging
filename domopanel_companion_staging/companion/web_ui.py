@@ -1011,13 +1011,23 @@ async def local_action_vision_install_shell():
 async def local_action_vision_install_automation(request: Request):
     await _require_paired_live("vision_ojo_ia")
     body = await request.json()
-    cam_id = int(body.get("camera_id") or 0)
+    try:
+        cam_id = int(body.get("camera_id") or 0)
+    except Exception:
+        cam_id = 0
     cam_name = str(body.get("camera_name") or "").strip()
-    auto_yaml = str(body.get("automation_yaml") or "").strip()
-    if cam_id <= 0 or not auto_yaml:
+    cam_entity = str(body.get("camera_entity") or "").strip()
+    trig_entity = str(body.get("trigger_entity") or "").strip()
+    mob_service = str(body.get("ha_mobile_service") or "").strip()
+    if cam_id <= 0 or not cam_entity:
         return JSONResponse({"ok": False, "detail": "Datos de cámara incompletos."}, status_code=400)
     ok, msg, bak, updated = await asyncio.to_thread(
-        install_vision_automation_safely, cam_id, cam_name, auto_yaml
+        install_vision_automation_safely,
+        cam_id,
+        cam_name,
+        cam_entity,
+        trig_entity,
+        mob_service,
     )
     if ok:
         await call_ha_service("automation", "reload")
