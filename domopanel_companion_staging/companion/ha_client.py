@@ -66,8 +66,8 @@ async def detect_local_ha_protocol() -> dict[str, Any]:
         local_port = int(os.environ.get("HA_LOCAL_PORT", "8123"))
         for scheme in ("http", "https"):
             try:
-                r2 = await client.get(f"{scheme}://{local_host}:{local_port}/api/", timeout=3.0)
-                if r2.status_code in (200, 401, 403):
+                r2 = await client.get(f"{scheme}://{local_host}:{local_port}/manifest.json", timeout=3.0)
+                if r2.status_code < 400:
                     result["local_https_detected"] = scheme == "https"
                     if not result["api_reachable"] and not tok:
                         result["detail"] = f"Puerto {local_port} responde en {scheme.upper()}."

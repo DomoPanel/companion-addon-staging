@@ -1,5 +1,10 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.15
+
+- **Corrección crítica anti-autobaneo (`ip_bans.yaml`):** la autodetección HTTP/HTTPS local usa ahora `/manifest.json` (endpoint público de HA que devuelve `200 OK`) en lugar de `/api/` sin token, evitando que el filtro `ip_ban` de Home Assistant bloquee por error la IP interna del propio Add-on (`403 Forbidden`).
+- **Compatible con HA 2026+:** se elimina el aviso innecesario de `trusted_proxies` en `configuration.yaml`.
+
 ## v0.5.14
 
 - **Corrección de reconexión HTTPS en DomoPanel Connect:** si Home Assistant local usa HTTPS (p. ej. DuckDNS) y se reinicia, el túnel vuelve a autodetectar automáticamente `https://homeassistant:8123` al volver a arrancar, evitando el error `Server disconnected without sending a response`.

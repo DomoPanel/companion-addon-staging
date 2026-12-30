@@ -65,8 +65,8 @@ async def _detect_local_ha_base() -> tuple[str, str]:
                         continue
                     seen.add(key)
                     try:
-                        r = await client.get(f"{scheme}://{h}:{p}/api/")
-                        if r.status_code in (200, 401, 403):
+                        r = await client.get(f"{scheme}://{h}:{p}/manifest.json")
+                        if r.status_code < 400:
                             ws_scheme = "wss" if scheme == "https" else "ws"
                             return f"{scheme}://{h}:{p}", f"{ws_scheme}://{h}:{p}"
                     except Exception:
