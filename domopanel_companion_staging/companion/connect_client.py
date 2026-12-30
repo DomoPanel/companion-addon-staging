@@ -99,7 +99,7 @@ async def _handle_http_req(
                 headers=fwd_hdrs,
                 content=body,
             )
-        except httpx.ConnectError:
+        except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError):
             new_http, new_ws = await _detect_local_ha_base()
             local_target["http"] = new_http
             local_target["ws"] = new_ws

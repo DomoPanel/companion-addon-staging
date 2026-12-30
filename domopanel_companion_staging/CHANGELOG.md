@@ -1,5 +1,10 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.14
+
+- **Corrección de reconexión HTTPS en DomoPanel Connect:** si Home Assistant local usa HTTPS (p. ej. DuckDNS) y se reinicia, el túnel vuelve a autodetectar automáticamente `https://homeassistant:8123` al volver a arrancar, evitando el error `Server disconnected without sending a response`.
+- **Seguridad:** el panel lateral del complemento pasa a requerir usuario administrador de Home Assistant (`panel_admin: true`).
+
 ## v0.5.13
 
 - **Detección instantánea de versión actualizada:** el complemento reporta ahora su versión actual tanto en cada latido como en la cabecera de Ingress, desbloqueando el panel al instante tras actualizar sin tener que re-vincular.
