@@ -1,0 +1,72 @@
+name: Build DomoPanel Companion Add-on (Staging)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "domopanel_companion_staging/**"
+      - ".github/workflows/build.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: aarch64
+            platform: linux/arm64
+          - arch: armv7
+            platform: linux/arm/v7
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read add-on version from config.yaml
+        id: meta
+        run: |
+          VERSION=$(grep -E '^version:' domopanel_companion_staging/config.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*["'\'']?([^"'\''[:space:]]+)["'\'']?.*/\1/')
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Detected add-on version: ${VERSION}"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push (${{ matrix.arch }})
+        uses: docker/build-push-action@v6
+        with:
+          context: domopanel_companion_staging
+          file: domopanel_companion_staging/Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          build-args: |
+            BUILD_FROM=python:3.12-alpine
+          tags: |
+            ghcr.io/domopanel/companion-addon-staging-${{ matrix.arch }}:${{ steps.meta.outputs.version }}
+            ghcr.io/domopanel/companion-addon-staging-${{ matrix.arch }}:latest
+          labels: |
+            io.hass.version=${{ steps.meta.outputs.version }}
+            io.hass.type=addon
+            io.hass.arch=${{ matrix.arch }}
+            org.opencontainers.image.source=https://github.com/DomoPanel/companion-addon-staging
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}

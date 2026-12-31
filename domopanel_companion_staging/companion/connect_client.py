@@ -198,13 +198,17 @@ async def _bridge_local_ws(
             pass
 
 
-async def _should_connect_tunnel() -> tuple[bool, str, str]:
+async def _should_connect_tunnel(fast_boot: bool = False) -> tuple[bool, str, str]:
     state = load_state()
     opts = load_options()
     token = (state.get("companion_token") or "").strip()
     control_url = (state.get("control_url") or opts.get("control_url") or "").rstrip("/")
     if not state.get("paired") or not token or not control_url:
         return False, "", ""
+    # En el arranque inicial, si el estado local ya tenía el túnel activo, conectar al instante
+    # sin esperar una petición HTTP previa (el propio handshake WSS valida token y módulo).
+    if fast_boot and bool((state.get("modules") or {}).get("tunnel_private")):
+        return True, control_url, token
     # Consultar estado real de módulos en DomoPanel para conectar rápido al activar el interruptor
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
@@ -230,17 +234,31 @@ async def _should_connect_tunnel() -> tuple[bool, str, str]:
 
 async def connect_tunnel_background_loop() -> None:
     """Mantiene el túnel saliente DomoPanel Connect activo mientras el módulo esté habilitado."""
-    await asyncio.sleep(2)
-    retry_delay = 2
+    retry_delay = 1
+    first_boot = True
     while True:
         try:
-            want, control_url, token = await _should_connect_tunnel()
+            want, control_url, token = await _should_connect_tunnel(fast_boot=first_boot)
+            first_boot = False
             if not want:
-                retry_delay = 2
-                await asyncio.sleep(6)
+                retry_delay = 1
+                await asyncio.sleep(5)
                 continue
 
-            local_http, local_ws_base = await _detect_local_ha_base()
+            state = load_state()
+            cached_http = str(state.get("last_local_http") or "").strip()
+            cached_ws = str(state.get("last_local_ws") or "").strip()
+            if cached_http and cached_ws:
+                local_http, local_ws_base = cached_http, cached_ws
+            else:
+                local_http, local_ws_base = await _detect_local_ha_base()
+                state["last_local_http"] = local_http
+                state["last_local_ws"] = local_ws_base
+                try:
+                    save_state(state)
+                except Exception:
+                    pass
+
             local_target = {"http": local_http, "ws": local_ws_base}
             ws_url = control_url.replace("https://", "wss://").replace("http://", "ws://") + "/api/companion/connect-tunnel"
             send_lock = asyncio.Lock()
@@ -255,7 +273,7 @@ async def connect_tunnel_background_loop() -> None:
                     ping_timeout=8,
                     open_timeout=10,
                 ) as tunnel_ws:
-                    retry_delay = 2
+                    retry_delay = 1
                     print(f"[DomoPanel Connect] Túnel conectado: {ws_url} -> {local_target['http']}", flush=True)
 
                     async def _keepalive():
@@ -305,4 +323,4 @@ async def connect_tunnel_background_loop() -> None:
         except Exception as exc:
             print(f"[DomoPanel Connect] Reconectando en {retry_delay}s ({exc})", flush=True)
         await asyncio.sleep(retry_delay)
-        retry_delay = min(6, retry_delay + 2)
+        retry_delay = min(6, retry_delay + 1)

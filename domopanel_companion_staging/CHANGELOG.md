@@ -1,5 +1,15 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.17
+
+**🇪🇸 Español**
+- **Actualizaciones mucho más rápidas y reconexión casi instantánea del túnel:** soporte para imágenes precompiladas (sin compilar en tu equipo) y reconexión inmediata de DomoPanel Connect al arrancar.
+- **Nota al actualizar:** durante la actualización se interrumpirá momentáneamente el acceso remoto (DomoPanel Connect) unos segundos mientras el complemento se reinicia, pero **tu Home Assistant y tus automatizaciones seguirán funcionando con total normalidad**. Si actualizas en remoto, espera unos segundos y recarga la página.
+
+**🇬🇧 English**
+- **Much faster updates and near-instant tunnel reconnection:** prebuilt multi-arch images (no local compilation on your device) and immediate DomoPanel Connect reconnection on startup.
+- **Update note:** remote access (DomoPanel Connect) will briefly disconnect for a few seconds while the add-on restarts, while **your Home Assistant and all automations continue running normally**. If updating remotely, wait a few seconds and reload the page.
+
 ## v0.5.16
 
 - **Avisos de mantenimiento en la campanita de Home Assistant:** ahora recibirás directamente en las notificaciones de Home Assistant cualquier aviso de mantenimiento programado o incidente que afecte a tu hogar (en el idioma configurado en tu cuenta o en ese hogar), retirándose automáticamente cuando finaliza el mantenimiento.
