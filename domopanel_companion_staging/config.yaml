@@ -1,6 +1,7 @@
 name: DomoPanel Companion [STAGING]
 version: "0.5.18"
 slug: domopanel_companion_staging
+image: "ghcr.io/domopanel/companion-addon-staging-{arch}"
 description: >-
   Vigilante 24/7, Backups cifrados con restauración granular, Auditoría de Salud,
   Copiloto IA, Visión IA para cámaras y Túnel Seguro / Modo Privado para tu Home Assistant local.
