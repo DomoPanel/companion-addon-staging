@@ -1,5 +1,9 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.16
+
+- **Avisos de mantenimiento en la campanita de Home Assistant:** ahora recibirás directamente en las notificaciones de Home Assistant cualquier aviso de mantenimiento programado o incidente que afecte a tu hogar (en el idioma configurado en tu cuenta o en ese hogar), retirándose automáticamente cuando finaliza el mantenimiento.
+
 ## v0.5.15
 
 - **Corrección crítica anti-autobaneo (`ip_bans.yaml`):** la autodetección HTTP/HTTPS local usa ahora `/manifest.json` (endpoint público de HA que devuelve `200 OK`) en lugar de `/api/` sin token, evitando que el filtro `ip_ban` de Home Assistant bloquee por error la IP interna del propio Add-on (`403 Forbidden`).

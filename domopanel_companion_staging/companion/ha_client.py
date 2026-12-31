@@ -100,6 +100,44 @@ async def fetch_ha_states() -> list[dict[str, Any]]:
     return []
 
 
+async def create_persistent_notification(notification_id: str, title: str, message: str) -> bool:
+    """Crea o actualiza una notificación en la campanita nativa de Home Assistant."""
+    base_url, tok, _ = get_ha_credentials()
+    if not tok or not notification_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=8.0, verify=False) as client:
+            r = await client.post(
+                f"{base_url}/api/services/persistent_notification/create",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={
+                    "notification_id": str(notification_id)[:64],
+                    "title": str(title)[:200],
+                    "message": str(message)[:2000],
+                },
+            )
+            return r.status_code < 300
+    except Exception:
+        return False
+
+
+async def dismiss_persistent_notification(notification_id: str) -> bool:
+    """Descarta una notificación nativa de Home Assistant al finalizar o cancelar un mantenimiento."""
+    base_url, tok, _ = get_ha_credentials()
+    if not tok or not notification_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=8.0, verify=False) as client:
+            r = await client.post(
+                f"{base_url}/api/services/persistent_notification/dismiss",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"notification_id": str(notification_id)[:64]},
+            )
+            return r.status_code < 300
+    except Exception:
+        return False
+
+
 async def fetch_ha_vision_suggestions() -> dict[str, Any]:
     """Obtiene cámaras, sensores de movimiento/presencia y servicios notify.* reales del HA local."""
     base_url, tok, _ = get_ha_credentials()
