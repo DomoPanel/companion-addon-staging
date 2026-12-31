@@ -243,6 +243,10 @@ async def build_health_audit_report(config_dir: Path = CONFIG_DIR) -> dict[str, 
     unavailable_entities: list[str] = []
     entity_catalog: list[dict[str, str]] = []
     live_entity_ids: set[str] = set()
+    pending_updates: list[dict[str, str]] = []
+    seen_update_keys: set[str] = set()
+
+    addon_slugs = {str(a.get("slug") or "").lower(): a for a in (addons or []) if isinstance(a, dict)}
 
     if states:
         for st in states:
@@ -251,10 +255,44 @@ async def build_health_audit_report(config_dir: Path = CONFIG_DIR) -> dict[str, 
                 continue
             live_entity_ids.add(eid)
             val = str(st.get("state") or "")
+            attrs = st.get("attributes") or {}
+
+            # Detectar actualizaciones pendientes (HA Core, OS, Supervisor, Complementos, HACS e integraciones)
+            if eid.startswith("update.") and val == "on":
+                installed_v = str(attrs.get("installed_version") or "").strip()
+                latest_v = str(attrs.get("latest_version") or "").strip()
+                skipped_v = str(attrs.get("skipped_version") or "").strip()
+                in_prog = bool(attrs.get("in_progress"))
+                if not in_prog and (not skipped_v or skipped_v != latest_v):
+                    title = str(attrs.get("title") or attrs.get("friendly_name") or eid).strip()[:80]
+                    # Limpiar sufijo redundante " Update" / " Actualización" si ya viene de friendly_name
+                    title = re.sub(r"\s+(Update|Actualizaci[oó]n)$", "", title, flags=re.I).strip() or title
+                    low_eid = eid.lower()
+                    low_title = title.lower()
+                    ent_pic = str(attrs.get("entity_picture") or "")
+                    if any(k in low_eid or k in low_title for k in (
+                        "home_assistant_core", "home assistant core",
+                        "home_assistant_operating_system", "home assistant operating system",
+                        "home_assistant_supervisor", "home assistant supervisor",
+                    )):
+                        cat = "system"
+                    elif ent_pic.startswith("/api/hassio/") or "companion" in low_eid or any(sl and sl in low_eid for sl in addon_slugs):
+                        cat = "addon"
+                    else:
+                        cat = "integration"
+                    dedup_key = low_title
+                    seen_update_keys.add(dedup_key)
+                    pending_updates.append({
+                        "entity_id": eid,
+                        "name": title,
+                        "installed": installed_v or "?",
+                        "latest": latest_v or "?",
+                        "category": cat,
+                    })
+
             if val in ("unavailable", "unknown") and not eid.startswith(("update.", "button.", "event.")):
                 unavailable_entities.append(eid)
             if len(entity_catalog) < 220:
-                attrs = st.get("attributes") or {}
                 entity_catalog.append({
                     "entity_id": eid,
                     "name": str(attrs.get("friendly_name") or eid)[:80],
@@ -264,6 +302,26 @@ async def build_health_audit_report(config_dir: Path = CONFIG_DIR) -> dict[str, 
     else:
         entity_catalog = list_safe_entities_from_storage(config_dir)
         live_entity_ids = {e["entity_id"] for e in entity_catalog}
+
+    # Respaldo desde Supervisor por si algún complemento tiene actualización y su entidad update.* está deshabilitada
+    for a in (addons or []):
+        if not isinstance(a, dict) or not a.get("update_available"):
+            continue
+        aname = str(a.get("name") or a.get("slug") or "Add-on").strip()[:80]
+        if aname.lower() in seen_update_keys:
+            continue
+        seen_update_keys.add(aname.lower())
+        pending_updates.append({
+            "entity_id": f"addon.{a.get('slug', '')}",
+            "name": aname,
+            "installed": str(a.get("version") or "?"),
+            "latest": str(a.get("version_latest") or "?"),
+            "category": "addon",
+        })
+
+    # Ordenar: primero sistema, luego complementos, luego integraciones/dispositivos
+    _cat_ord = {"system": 0, "addon": 1, "integration": 2}
+    pending_updates.sort(key=lambda u: (_cat_ord.get(u.get("category", "integration"), 2), u.get("name", "").lower()))
 
     broken_auto_refs = (
         [eid for eid in automations.get("referenced_entities", []) if eid not in live_entity_ids][:30]
@@ -293,10 +351,40 @@ async def build_health_audit_report(config_dir: Path = CONFIG_DIR) -> dict[str, 
         score -= 10
         warnings.append(f"{len(errors)} errores/avisos recientes en home-assistant.log.")
 
+    # Penalización por actualizaciones pendientes (Sistema/HA -6 c/u max 18, Complementos -3 c/u max 9, Integraciones -1 c/u max 6; tope 20)
+    sys_upds = [u for u in pending_updates if u["category"] == "system"]
+    addon_upds = [u for u in pending_updates if u["category"] == "addon"]
+    int_upds = [u for u in pending_updates if u["category"] == "integration"]
+    upd_penalty = min(20, min(18, len(sys_upds) * 6) + min(9, len(addon_upds) * 3) + min(6, len(int_upds)))
+    if upd_penalty > 0:
+        score -= upd_penalty
+    sys_and_addons = sys_upds + addon_upds
+    if sys_and_addons:
+        n_sa = len(sys_and_addons)
+        names_sa = ", ".join(u["name"] for u in sys_and_addons[:4])
+        if n_sa > 4:
+            names_sa += f" (+{n_sa - 4})"
+        warnings.append(
+            f"1 actualización pendiente de sistema/complementos ({names_sa}): conviene aplicarla por seguridad y estabilidad."
+            if n_sa == 1
+            else f"{n_sa} actualizaciones pendientes de sistema/complementos ({names_sa}): conviene aplicarlas por seguridad y estabilidad."
+        )
+    if int_upds:
+        n_in = len(int_upds)
+        names_in = ", ".join(u["name"] for u in int_upds[:4])
+        if n_in > 4:
+            names_in += f" (+{n_in - 4})"
+        warnings.append(
+            f"1 actualización pendiente de integraciones/dispositivos ({names_in})."
+            if n_in == 1
+            else f"{n_in} actualizaciones pendientes de integraciones/dispositivos ({names_in})."
+        )
+
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "health_score": max(10, score),
         "warnings": warnings,
+        "pending_updates": pending_updates[:30],
         "recorder": recorder,
         "integrations": integrations,
         "unavailable_entities": unavailable_entities[:60],

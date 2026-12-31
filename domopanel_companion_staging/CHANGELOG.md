@@ -1,5 +1,15 @@
 # Notas de versión — DomoPanel Companion
 
+## v0.5.18
+
+**🇪🇸 Español**
+- **Auditoría de Salud (ITV) más completa:** ahora detecta también las actualizaciones pendientes de Home Assistant (Core, Sistema Operativo, Supervisor), complementos e integraciones/dispositivos, mostrándolas en el informe y teniéndolas en cuenta en tu puntuación de salud.
+- **Mejoras de traducción al inglés:** avisos de la Auditoría ITV, comentarios del bloque `recorder: exclude` y notificaciones emergentes 100 % en el idioma elegido.
+
+**🇬🇧 English**
+- **More thorough Health Audit:** now also detects pending updates for Home Assistant (Core, OS, Supervisor), add-ons, and integrations/devices, listing them in your audit report and factoring them into your health score.
+- **English localization improvements:** Health Audit warnings, `recorder: exclude` YAML comments, and toast notifications now fully match your selected language.
+
 ## v0.5.17
 
 **🇪🇸 Español**
